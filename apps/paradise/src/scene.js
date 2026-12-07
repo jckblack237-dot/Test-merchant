@@ -6,10 +6,11 @@ import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 
 // ---------------------------------------------------------------------------
-// Dreamy tropical island: mirror-calm water with real reflections, glass
-// bubbles, wind-blown grass, drifting light motes, bloom and film grain.
-// The camera follows scroll keyframes ("dive in" through a pastel mist on the
-// first scroll) and the sky fades from soft morning to sunset.
+// One hero object carries the brand: the Paradise bungalow on its own sand
+// islet, sitting on mirror-calm water. A giant 3D "PARADISE" wordmark is woven
+// through it (some letters in front, some behind). As the visitor scrolls,
+// the camera orbits the object and slides it into whichever half of the
+// screen has no text, while the light moves from soft morning to sunset.
 // ---------------------------------------------------------------------------
 
 const V3 = THREE.Vector3;
@@ -20,28 +21,32 @@ const smooth = (a, b, x) => {
   return t * t * (3 - 2 * t);
 };
 
-// Camera stops, one per page section (index matches <section> order).
-const KEYFRAMES = [
-  { pos: [27, 12, 34], target: [0, 2.2, 0] }, // home
-  { pos: [10, 4.6, 16], target: [0, 2.6, -2.5] }, // about
-  { pos: [-15, 6.5, 12], target: [-4, 1.8, 0] }, // rooms
-  { pos: [12, 3, 30], target: [3, 1.2, 15] }, // amenities
-  { pos: [0.01, 44, 26], target: [0, 0, 1] }, // gallery
-  { pos: [24, 5, 24], target: [-20, 5, -20] }, // book
-  { pos: [42, 24, 50], target: [0, 0, 0] }, // contact
+// The camera orbits one hero object: the bungalow on its islet. Each page
+// section has a stop that sets the viewing angle, how far away we are, which
+// half of the screen the object sits in (side: -1 left, 0 centre, 1 right,
+// always the half without text) and the time of day.
+const FOCUS = new V3(0, 2.1, 0);
+const STOPS = [
+  { az: 20, el: 12, dist: 25, side: 0, tod: 0 }, // home
+  { az: 55, el: 12, dist: 29, side: -1, tod: 0.1 }, // about (text right)
+  { az: 115, el: 17, dist: 32, side: 1, tod: 0.2 }, // rooms (text left)
+  { az: 175, el: 11, dist: 29, side: -1, tod: 0.35 }, // amenities (text right)
+  { az: 250, el: 46, dist: 37, side: 1, tod: 0.5 }, // gallery (text left)
+  { az: 405, el: 8, dist: 29, side: -1, tod: 1 }, // book (text right)
+  { az: 460, el: 18, dist: 35, side: 1, tod: 0.85 }, // contact (text left)
 ];
 
 // Fixed viewpoints used to render preview images for rooms and the gallery.
 export const VIEWS = {
-  bungalow: { pos: [9, 4.2, 12], target: [0, 2.6, -2.5], tod: 0.12 },
-  garden: { pos: [-1.5, 3.3, 8.5], target: [-7, 2, 2], tod: 0.05 },
-  ocean: { pos: [0.4, 3.5, 2.2], target: [4.5, 1.2, 22], tod: 0.35 },
-  aerial: { pos: [0.01, 46, 22], target: [0, 0, 1], tod: 0.08 },
-  jetty: { pos: [2.6, 2.3, 28], target: [1, 2.2, 4], tod: 0.85 },
-  beach: { pos: [-6, 1.9, 15], target: [4, 1.6, 6], tod: 0.25 },
-  boat: { pos: [10, 1.7, 27], target: [5.5, 0.8, 21], tod: 0.15 },
-  firepit: { pos: [0, 2.4, 12], target: [-3.5, 1, 7], tod: 1 },
-  sunset: { pos: [24, 4, 24], target: [-20, 6, -20], tod: 1 },
+  bungalow: { pos: [5, 2.7, 7.8], target: [0.3, 1.9, -1.2], tod: 0.1 },
+  garden: { pos: [-9.5, 4.6, 2], target: [0.3, 1.8, -1.2], tod: 0.05 },
+  ocean: { pos: [0.3, 2.2, 1.9], target: [0.5, 0.9, 10], tod: 0.3 },
+  aerial: { pos: [0.01, 21, 8], target: [0, 0, 0.6], tod: 0.08 },
+  jetty: { pos: [0.7, 1.5, 13], target: [0.3, 1.8, -1], tod: 0.85 },
+  beach: { pos: [-6.5, 1.3, 5.8], target: [1.5, 1.1, 0.5], tod: 0.25 },
+  palm: { pos: [-0.5, 1.1, 7.2], target: [-3.4, 3.6, 1.6], tod: 0.15 },
+  firepit: { pos: [0.8, 1.7, 6.2], target: [-1.7, 0.6, 3], tod: 1 },
+  sunset: { pos: [9, 1.8, 9], target: [-12, 3, -12], tod: 1 },
 };
 
 // Dreamy pastel palette: soft peach morning → violet-coral sunset.
@@ -60,17 +65,19 @@ const PALETTE = {
 
 // ---------------------------------------------------------------------------
 
-function groundY(x, z) {
-  let y = -1;
-  const s = 1 - (Math.hypot(x, z) / 13) ** 2;
-  if (s > 0) y = Math.max(y, -0.6 + 1.6 * Math.sqrt(s));
-  const g = 1 - (Math.hypot(x + 1, z + 1.5) / 9) ** 2;
-  if (g > 0) y = Math.max(y, 0.35 + 0.9 * Math.sqrt(g));
-  return y;
+// The islet: a sand dome with a grassy rise behind the bungalow.
+const SAND_R = 5.6;
+const GRASS = { x: 0.3, z: -1.2, r: 3.9 };
+function sandY(x, z) {
+  const s = 1 - (Math.hypot(x, z) / SAND_R) ** 2;
+  return s > 0 ? -0.5 + 1.3 * Math.sqrt(s) : -1;
 }
 function grassY(x, z) {
-  const g = 1 - (Math.hypot(x + 1, z + 1.5) / 9) ** 2;
-  return g > 0 ? 0.35 + 0.9 * Math.sqrt(g) : -1;
+  const g = 1 - (Math.hypot(x - GRASS.x, z - GRASS.z) / GRASS.r) ** 2;
+  return g > 0 ? 0.3 + 0.62 * Math.sqrt(g) : -1;
+}
+function groundY(x, z) {
+  return Math.max(sandY(x, z), grassY(x, z));
 }
 
 function rng(seed) {
@@ -148,11 +155,11 @@ const WAVES_GLSL = /* glsl */ `
     float ph = dot(p, d) * f + uTime * s;
     return vec3(a * sin(ph), a * f * cos(ph) * d);
   }
-  float damp(vec2 p) { return smoothstep(9.0, 24.0, length(p)) * 0.8 + 0.2; }
+  float damp(vec2 p) { return smoothstep(4.5, 16.0, length(p)) * 0.8 + 0.2; }
   vec3 swell(vec2 p) {
-    return (wave(p, vec2(1.0, 0.3), 0.21, 0.9, 0.16)
-          + wave(p, vec2(-0.4, 1.0), 0.37, 1.3, 0.08)
-          + wave(p, vec2(0.7, -0.7), 0.83, 1.9, 0.03)) * damp(p);
+    return (wave(p, vec2(1.0, 0.3), 0.24, 0.8, 0.1)
+          + wave(p, vec2(-0.4, 1.0), 0.41, 1.2, 0.05)
+          + wave(p, vec2(0.7, -0.7), 0.9, 1.8, 0.018)) * damp(p);
   }
 `;
 
@@ -213,20 +220,20 @@ function makeOcean(reflectTexture, textureMatrix) {
         vec3 V = normalize(cameraPosition - vWorld);
         vec3 L = normalize(uSunDir);
 
-        float lagoon = 1.0 - smoothstep(12.5, 32.0, d);
+        float lagoon = 1.0 - smoothstep(5.2, 17.0, d);
         vec3 base = mix(uDeep, uShallow, lagoon) * (max(dot(n, L), 0.0) * 0.35 + 0.65);
 
         vec2 ruv = vRefl.xy / vRefl.w + n.xz * 0.12;
         vec3 refl = texture2D(uReflect, ruv).rgb;
         float fres = pow(1.0 - max(dot(n, V), 0.0), 3.0);
-        float mirror = clamp(mix(0.22, 0.8, smoothstep(12.0, 36.0, d)) + fres * 0.25, 0.0, 0.94);
+        float mirror = clamp(mix(0.25, 0.82, smoothstep(5.0, 20.0, d)) + fres * 0.25, 0.0, 0.94);
         vec3 col = mix(base, refl, mirror);
 
         vec3 H = normalize(L + V);
         col += uSunColor * pow(max(dot(n, H), 0.0), 220.0) * 2.2;
 
-        float ring = sin(d * 2.4 - uTime * 1.2) * 0.5 + 0.5;
-        float foam = smoothstep(0.72, 1.0, ring) * (1.0 - smoothstep(12.3, 14.0, d)) * smoothstep(11.5, 12.1, d);
+        float ring = sin(d * 3.4 - uTime * 1.2) * 0.5 + 0.5;
+        float foam = smoothstep(0.7, 1.0, ring) * (1.0 - smoothstep(5.3, 6.4, d)) * smoothstep(4.85, 5.2, d);
         col = mix(col, vec3(1.0), foam * 0.4);
 
         gl_FragColor = vec4(col, 1.0);
@@ -242,9 +249,9 @@ function makeOcean(reflectTexture, textureMatrix) {
   return mesh;
 }
 
-// --- Island ----------------------------------------------------------------
+// --- Islet ----------------------------------------------------------------
 
-function makeIsland() {
+function makeIslet() {
   const g = new THREE.Group();
   const bump = (geo, amount, seed) => {
     const p = geo.attributes.position;
@@ -256,20 +263,42 @@ function makeIsland() {
     geo.computeVertexNormals();
     return geo;
   };
-
-  const sand = new THREE.Mesh(bump(new THREE.SphereGeometry(1, 72, 28), 0.025, 1), mat('#f6e2c2', { flatShading: false }));
-  sand.scale.set(13, 1.6, 13);
-  sand.position.y = -0.6;
+  const sand = new THREE.Mesh(bump(new THREE.SphereGeometry(1, 80, 32), 0.02, 1), mat('#f6e2c2', { flatShading: false }));
+  sand.scale.set(SAND_R, 1.3, SAND_R);
+  sand.position.y = -0.5;
   const grass = new THREE.Mesh(bump(new THREE.SphereGeometry(1, 56, 20), 0.04, 4), mat('#7fba5e', { flatShading: false }));
-  grass.scale.set(9, 0.9, 9);
-  grass.position.set(-1, 0.35, -1.5);
-  g.add(sand, grass);
-
-  const wet = new THREE.Mesh(new THREE.RingGeometry(11.6, 13.6, 96), mat('#e4caa0', { flatShading: false }));
+  grass.scale.set(GRASS.r, 0.62, GRASS.r);
+  grass.position.set(GRASS.x, 0.3, GRASS.z);
+  const wet = new THREE.Mesh(new THREE.RingGeometry(4.9, 6.3, 96), mat('#e4caa0', { flatShading: false }));
   wet.rotation.x = -Math.PI / 2;
   wet.position.y = 0.02;
-  g.add(wet);
+  g.add(sand, grass, wet);
   return shadowed(g, false, true);
+}
+
+function makeJetty(glow) {
+  const g = new THREE.Group();
+  const plank = mat('#a8774d');
+  const post = mat('#6e4a30');
+  const x = 0.4, z0 = 4.4, z1 = 10.2;
+  for (let z = z0; z < z1; z += 0.42) {
+    const p = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.1, 0.36), plank);
+    p.position.set(x + Math.sin(z * 7) * 0.03, 0.62, z);
+    g.add(p);
+  }
+  for (let z = z0 + 0.8; z <= z1; z += 2) {
+    for (const s of [-1, 1]) {
+      const pp = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 2.2, 6), post);
+      pp.position.set(x + s * 0.72, -0.4, z);
+      g.add(pp);
+    }
+  }
+  const lampPost = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.06, 1.6, 6), post);
+  lampPost.position.set(x + 0.62, 1.4, z1 - 0.2);
+  const lamp = new THREE.Mesh(new THREE.OctahedronGeometry(0.14), glow);
+  lamp.position.set(x + 0.62, 2.25, z1 - 0.2);
+  g.add(lampPost, lamp);
+  return shadowed(g);
 }
 
 // --- Wind-blown grass (instanced, swaying in the vertex shader) -------------
@@ -314,15 +343,15 @@ function makeGrass(count, time, avoid) {
   let guard = 0;
   while (i < count && guard++ < count * 20) {
     const a = r() * Math.PI * 2;
-    const rad = Math.sqrt(r()) * 8.6;
-    const x = -1 + Math.cos(a) * rad;
-    const z = -1.5 + Math.sin(a) * rad;
+    const rad = Math.sqrt(r()) * (GRASS.r - 0.2);
+    const x = GRASS.x + Math.cos(a) * rad;
+    const z = GRASS.z + Math.sin(a) * rad;
     const gy = grassY(x, z);
     if (gy < groundY(x, z) - 0.01) continue;
     if (avoid.some(([ax, az, ar]) => Math.hypot(x - ax, z - az) < ar)) continue;
     pos.set(x, gy - 0.05, z);
     q.setFromAxisAngle(up, r() * Math.PI);
-    const h = 0.3 + r() * 0.45;
+    const h = 0.22 + r() * 0.36;
     s.set(1 + r() * 0.6, h, 1);
     m.compose(pos, q, s);
     mesh.setMatrixAt(i, m);
@@ -467,6 +496,14 @@ function makeHut({ w = 4, d = 3.4, h = 2.2, roofH = 2.3, over = 1.1, wall = '#c9
     }
   }
 
+  // Steps down from the porch
+  const deckFront = 0.3 + (d + 1.6) / 2;
+  for (let i = 0; i < 2; i++) {
+    const step = new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.14, 0.4), deckMat);
+    step.position.set(0, lift * (0.62 - i * 0.38), deckFront + 0.2 + i * 0.38);
+    g.add(step);
+  }
+
   // Thatched pyramid roof in two layers
   const rad = (w / 2 + over) * Math.SQRT2;
   const roof = new THREE.Mesh(new THREE.ConeGeometry(rad, roofH, 4, 1), mat('#d8ae68'));
@@ -559,53 +596,6 @@ function makePalm(height, lean, seed) {
 
 // --- Props -----------------------------------------------------------------
 
-function makeJetty() {
-  const g = new THREE.Group();
-  const plank = mat('#a8774d');
-  const post = mat('#6e4a30');
-  const x = 2.5, z0 = 9, z1 = 25;
-  for (let z = z0; z < z1; z += 0.55) {
-    const p = new THREE.Mesh(new THREE.BoxGeometry(2, 0.12, 0.48), plank);
-    p.position.set(x + (Math.sin(z * 7) * 0.04), 0.82, z);
-    g.add(p);
-  }
-  for (let z = z0 + 1; z <= z1; z += 2.6) {
-    for (const s of [-1, 1]) {
-      const pp = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 2.8, 6), post);
-      pp.position.set(x + s * 1.05, -0.4, z);
-      g.add(pp);
-    }
-  }
-  return shadowed(g);
-}
-
-function makeBoat() {
-  const g = new THREE.Group();
-  const geo = new THREE.BoxGeometry(1.5, 0.6, 3.6, 1, 1, 4);
-  const p = geo.attributes.position;
-  for (let i = 0; i < p.count; i++) {
-    const z = p.getZ(i), y = p.getY(i);
-    const taper = z > 0.9 ? 1 - ((z - 0.9) / 0.9) * 0.85 : 1;
-    p.setX(i, p.getX(i) * taper * (y < 0 ? 0.7 : 1));
-    if (z > 1.7) p.setY(i, y + 0.15);
-  }
-  geo.computeVertexNormals();
-  const hull = new THREE.Mesh(geo, mat('#f6f1e6'));
-  const stripe = new THREE.Mesh(new THREE.BoxGeometry(1.52, 0.1, 2.2), mat('#ff7a59'));
-  stripe.position.set(0, 0.1, -0.3);
-  const seat = new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.08, 0.4), mat('#a8774d'));
-  seat.position.set(0, 0.22, -0.4);
-  const canopy = new THREE.Mesh(new THREE.BoxGeometry(1.3, 0.06, 1.2), mat('#2ec4c4'));
-  canopy.position.set(0, 1.2, -0.7);
-  g.add(hull, stripe, seat, canopy);
-  for (const sx of [-1, 1]) {
-    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 1, 4), mat('#6e4a30'));
-    pole.position.set(sx * 0.55, 0.7, -0.7);
-    g.add(pole);
-  }
-  return shadowed(g);
-}
-
 function makeLounger(color) {
   const g = new THREE.Group();
   const wood = mat('#b98a5c');
@@ -665,23 +655,6 @@ function makeFirepit(glow) {
   return shadowed(g);
 }
 
-function makeIslet(scale, seed) {
-  const g = new THREE.Group();
-  const sand = new THREE.Mesh(new THREE.SphereGeometry(1, 20, 10), mat('#ecd5a3'));
-  sand.scale.set(5 * scale, 1.2 * scale, 4 * scale);
-  sand.position.y = -0.5 * scale;
-  g.add(sand);
-  const r = rng(seed);
-  for (let i = 0; i < 2 + Math.floor(r() * 2); i++) {
-    const palm = makePalm(4 + r() * 2.5, 0.8 + r(), seed + i * 13);
-    palm.position.set((r() - 0.5) * 4 * scale, 0.4 * scale, (r() - 0.5) * 2.5 * scale);
-    palm.rotation.y = r() * Math.PI * 2;
-    palm.scale.setScalar(scale);
-    g.add(palm);
-  }
-  return g;
-}
-
 function makeCloud(r, material) {
   const g = new THREE.Group();
   const n = 4 + Math.floor(r() * 4);
@@ -708,54 +681,100 @@ function makeBird(material) {
   return g;
 }
 
-// --- Glass bubbles -------------------------------------------------------------
+// --- Wordmark ----------------------------------------------------------------
+//
+// The headline is built from 3D letters in the same scene as the object, so
+// real depth decides what overlaps: some letters sit in front of the bungalow
+// and palms, others behind them. Positive depth = toward the camera.
+const LETTER_DEPTHS = [1.6, -1.2, -4.2, 4.4, 5.4, -4.6, -1.4, 1.8];
+
+async function buildLetters(text, ink) {
+  try {
+    await document.fonts.load('700 200px Fraunces');
+  } catch {
+    /* fall back to whatever serif is available */
+  }
+  const fontPx = 220;
+  const font = `700 ${fontPx}px Fraunces, Georgia, serif`;
+  const measure = document.createElement('canvas').getContext('2d');
+  measure.font = font;
+  const pad = Math.round(fontPx * 0.12);
+  return [...text].map((ch, i) => {
+    const adv = measure.measureText(ch).width;
+    const c = document.createElement('canvas');
+    c.width = Math.ceil(adv + pad * 2);
+    c.height = Math.ceil(fontPx * 1.3);
+    const ctx = c.getContext('2d');
+    ctx.font = font;
+    ctx.textBaseline = 'alphabetic';
+    ctx.lineJoin = 'round';
+    // A thin cream outline keeps dark letters legible over the wooden walls.
+    // (kept below the bloom threshold so the word doesn't glow).
+    ctx.lineWidth = fontPx * 0.026;
+    ctx.strokeStyle = 'rgb(226, 214, 200)';
+    ctx.strokeText(ch, pad, fontPx);
+    ctx.fillStyle = ink;
+    ctx.fillText(ch, pad, fontPx);
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = 4;
+    const material = new THREE.MeshBasicMaterial({
+      map: tex,
+      transparent: true,
+      alphaTest: 0.35,
+      depthWrite: true,
+      fog: false,
+      toneMapped: false,
+    });
+    const mesh = new THREE.Mesh(new THREE.PlaneGeometry(c.width / fontPx, c.height / fontPx), material);
+    mesh.renderOrder = 2;
+    return { mesh, adv: adv / fontPx, depth: LETTER_DEPTHS[i % LETTER_DEPTHS.length] };
+  });
+}
+
+// --- Glass bubbles: small satellites drifting around the object -------------
 
 const BUBBLES = [
-  // x, y, z, radius
-  [20, 4.6, 19, 1.9],
-  [-15, 5.5, 13, 2.3],
-  [17, 3.4, 9, 1.4],
-  [-5, 9, -13, 2.9],
-  [14, 1.9, 22, 1.1],
-  [-21, 3.2, -2, 1.7],
-  [5, 12, 5, 1.2],
-  [24, 6.5, -13, 2.5],
-  [-9, 2.4, 22, 0.9],
+  // angle (deg), radius, height, size
+  [150, 7.2, 4.4, 0.95],
+  [20, 7.6, 2.8, 0.7],
+  [235, 7.4, 6.4, 1.1],
+  [300, 8.2, 5.4, 0.8],
+  [80, 8.6, 1.6, 0.5],
+  [195, 8.8, 1.9, 0.6],
 ];
 
 // ---------------------------------------------------------------------------
 
-export function createWorld(canvas, { reducedMotion = false } = {}) {
+export function createWorld(canvas, { reducedMotion = false, wordmark = 'PARADISE' } = {}) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
   if (!renderer.getContext()) throw new Error('WebGL unavailable');
   const small = Math.min(window.innerWidth, window.innerHeight) < 700;
   const maxDpr = small ? 1.5 : 1.75;
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio, maxDpr));
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.VSMShadowMap;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.08;
 
   const scene = new THREE.Scene();
-  scene.fog = new THREE.Fog('#fde3d6', 70, 330);
+  scene.fog = new THREE.Fog('#fde3d6', 60, 280);
   const camera = new THREE.PerspectiveCamera(42, 1, 0.1, 1200);
 
-  // Lights — soft, blurred shadows for a dreamy feel.
   const hemi = new THREE.HemisphereLight('#e9e6ff', '#f5d6bd', 1.1);
   const sun = new THREE.DirectionalLight('#fff0dc', 2.5);
   sun.castShadow = true;
   sun.shadow.mapSize.set(small ? 1024 : 2048, small ? 1024 : 2048);
-  Object.assign(sun.shadow.camera, { left: -24, right: 24, top: 24, bottom: -24, near: 1, far: 160 });
-  sun.shadow.radius = 7;
+  Object.assign(sun.shadow.camera, { left: -11, right: 11, top: 11, bottom: -11, near: 1, far: 120 });
+  sun.shadow.radius = 5;
   sun.shadow.blurSamples = 12;
   sun.shadow.bias = -0.0004;
-  const fireLight = new THREE.PointLight('#ff8a3d', 0, 14, 1.6);
+  const fireLight = new THREE.PointLight('#ff8a3d', 0, 9, 1.6);
   scene.add(hemi, sun, sun.target, fireLight);
 
   const glow = new THREE.MeshStandardMaterial({ color: '#2c4b55', emissive: '#ffb45c', emissiveIntensity: 0, roughness: 0.4, flatShading: true });
   const flameMat = new THREE.MeshStandardMaterial({ color: '#ff9a3d', emissive: '#ff7a1a', emissiveIntensity: 0.8, flatShading: true });
 
-  // Planar reflection target for the mirror water.
+  // Planar reflection for the mirror water.
   const reflectRT = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType });
   const textureMatrix = new THREE.Matrix4();
   const mirrorCam = new THREE.PerspectiveCamera();
@@ -763,97 +782,83 @@ export function createWorld(canvas, { reducedMotion = false } = {}) {
 
   const sky = makeSky();
   const ocean = makeOcean(reflectRT.texture, textureMatrix);
-  scene.add(sky, ocean, makeIsland());
+  scene.add(sky, ocean, makeIslet());
 
+  // --- The hero object: bungalow, palms, jetty and a few beach props ---------
   const place = (obj, x, z, rotY = 0, yOff = 0) => {
     obj.position.set(x, groundY(x, z) + yOff, z);
     obj.rotation.y = rotY;
     scene.add(obj);
     return obj;
   };
-
-  place(makeHut({ w: 5, d: 4, h: 2.4, roofH: 2.6, wall: '#c98b5a', glow }), 0, -2.5, 0, -0.05);
-  place(makeHut({ w: 3, d: 2.6, h: 1.9, roofH: 2, over: 0.9, wall: '#d79a63', glow }), -7, 2, 0.6, -0.05);
-  place(makeHut({ w: 3, d: 2.6, h: 1.9, roofH: 2, over: 0.9, wall: '#cf8f5c', glow }), 7.2, 1.2, -0.55, -0.05);
+  place(makeHut({ w: 3.8, d: 3.2, h: 2.2, roofH: 2.5, over: 1, wall: '#c98b5a', glow }), GRASS.x, GRASS.z, 0, -0.05);
 
   const palms = [];
-  const palmSpots = [
-    [-165, 9.6, 6.8], [-125, 9.2, 6], [-82, 10.2, 7.2], [-42, 9.4, 5.6],
-    [0, 10.2, 6.6], [32, 9.6, 5.4], [138, 9.8, 7], [172, 9.2, 5.8], [-8, 4.5, 5.2], [-150, 4.8, 6.2],
-  ];
-  palmSpots.forEach(([deg, rad, h], i) => {
-    const a = THREE.MathUtils.degToRad(deg);
-    const x = Math.cos(a) * rad, z = Math.sin(a) * rad;
-    const palm = makePalm(h, 1.1 + (i % 3) * 0.4, 100 + i * 17);
-    place(palm, x, z, -Math.atan2(z, x), -0.1);
-    palms.push(palm);
+  [
+    [-3.4, 1.4, 6.4, 2.4, 11],
+    [3.5, -2.4, 5.2, 1.3, 23],
+    [-2.5, -3.3, 4, 0.9, 37],
+  ].forEach(([x, z, h, lean, seed]) => {
+    palms.push(place(makePalm(h, lean, seed), x, z, -Math.atan2(z, x), -0.08));
   });
 
-  scene.add(makeJetty());
-  const boat = makeBoat();
-  boat.position.set(5.6, 0, 21);
-  boat.rotation.y = 0.25;
-  scene.add(boat);
-
-  place(makeLounger('#2ec4c4'), 5.2, 8.6, 0.35);
-  place(makeLounger('#ff7a59'), 6.8, 7.8, 0.45);
-  place(makeUmbrella('#ff7a59'), 6.1, 7.4);
-  place(makeLounger('#f6f1e6'), -6.4, 8.2, -0.4);
-  place(makeUmbrella('#2ec4c4'), -7.2, 7.6);
-
-  const fire = place(makeFirepit(flameMat), -3.5, 7, 0);
-  fireLight.position.set(-3.5, groundY(-3.5, 7) + 1.2, 7);
-
-  const timeUniform = { value: 0 };
-  scene.add(
-    makeGrass(small ? 5000 : 11000, timeUniform, [
-      [0, -2.2, 4.2], [-7, 2, 2.6], [7.2, 1.2, 2.6], [-3.5, 7, 2.4],
-    ]),
-  );
+  scene.add(makeJetty(glow));
+  place(makeLounger('#2ec4c4'), 2.7, 2.7, 0.5);
+  place(makeLounger('#ff7a59'), 3.7, 1.9, 0.75);
+  place(makeUmbrella('#ff7a59'), 3.5, 2.9);
+  const fire = place(makeFirepit(flameMat), -1.7, 3, 0);
+  fire.scale.setScalar(0.75);
+  fireLight.position.set(-1.7, groundY(-1.7, 3) + 1, 3);
 
   const rockMat = mat('#a49c95', { flatShading: false });
   const rr = rng(7);
-  for (let i = 0; i < 10; i++) {
+  for (let i = 0; i < 7; i++) {
     const a = rr() * Math.PI * 2;
-    const rad = 11.5 + rr() * 2.5;
-    const rock = new THREE.Mesh(new THREE.DodecahedronGeometry(0.3 + rr() * 0.6, 1), rockMat);
-    rock.position.set(Math.cos(a) * rad, -0.05, Math.sin(a) * rad);
+    if (Math.abs(a - Math.PI / 2) < 0.35) continue; // keep the jetty clear
+    const rad = 5 + rr() * 1.2;
+    const rock = new THREE.Mesh(new THREE.DodecahedronGeometry(0.22 + rr() * 0.4, 1), rockMat);
+    rock.position.set(Math.cos(a) * rad, -0.02, Math.sin(a) * rad);
     rock.rotation.set(rr() * 3, rr() * 3, 0);
     rock.scale.y = 0.7;
-    if (Math.abs(rock.position.x - 2.5) > 2 || rock.position.z < 9) scene.add(shadowed(rock));
+    scene.add(shadowed(rock));
   }
 
-  [[-75, -55, 1.1, 3], [92, -28, 0.9, 5], [-48, 95, 0.8, 9], [60, 120, 0.7, 11]].forEach(([x, z, s, seed]) => {
-    const islet = makeIslet(s, seed);
-    islet.position.set(x, 0, z);
-    scene.add(islet);
-  });
+  const timeUniform = { value: 0 };
+  scene.add(
+    makeGrass(small ? 2600 : 5200, timeUniform, [
+      [GRASS.x, GRASS.z, 2.9],
+      [-3.4, 1.4, 0.5],
+      [3.5, -2.4, 0.5],
+      [-2.5, -3.3, 0.5],
+    ]),
+  );
 
+  // --- Quiet backdrop ------------------------------------------------------
   const cloudMat = new THREE.MeshStandardMaterial({ color: '#ffffff', emissive: '#ffffff', emissiveIntensity: 0.45, roughness: 1, fog: false });
   const clouds = [];
   const cr = rng(42);
-  for (let i = 0; i < 12; i++) {
+  for (let i = 0; i < 7; i++) {
     const c = makeCloud(cr, cloudMat);
-    c.userData = { angle: cr() * Math.PI * 2, radius: 90 + cr() * 140, speed: 0.004 + cr() * 0.006 };
-    c.position.y = 38 + cr() * 22;
+    c.userData = { angle: cr() * Math.PI * 2, radius: 120 + cr() * 120, speed: 0.003 + cr() * 0.004 };
+    c.position.y = 40 + cr() * 20;
     clouds.push(c);
     scene.add(c);
   }
 
   const birdMat = new THREE.MeshBasicMaterial({ color: '#4a4660', side: THREE.DoubleSide });
   const birds = [];
-  for (let i = 0; i < 6; i++) {
+  for (let i = 0; i < 3; i++) {
     const b = makeBird(birdMat);
-    b.userData.orbit = { r: 16 + i * 2.2, h: 13 + (i % 3) * 2.5, speed: 0.12 + (i % 4) * 0.025, phase: i * 1.1 };
-    b.scale.setScalar(0.7);
+    b.userData.orbit = { r: 11 + i * 2.5, h: 9 + i * 1.6, speed: 0.14 + i * 0.03, phase: i * 2.1 };
+    b.scale.setScalar(0.45);
     birds.push(b);
     scene.add(b);
   }
 
-  const motes = makeMotes(small ? 260 : 520);
+  const motes = makeMotes(small ? 160 : 320);
+  motes.scale.set(0.45, 0.6, 0.45);
   scene.add(motes);
 
-  // Iridescent glass bubbles drifting around the island.
   const bubbleMat = new THREE.MeshPhysicalMaterial({
     color: '#ffffff',
     metalness: 0,
@@ -873,23 +878,32 @@ export function createWorld(canvas, { reducedMotion = false } = {}) {
     envMapIntensity: 2.6,
   });
   const bubbleGeo = new THREE.SphereGeometry(1, 48, 32);
-  const bubbles = BUBBLES.slice(0, small ? 5 : BUBBLES.length).map(([x, y, z, r], i) => {
+  const bubbles = BUBBLES.slice(0, small ? 4 : BUBBLES.length).map(([deg, rad, y, r], i) => {
     const m = new THREE.Mesh(bubbleGeo, bubbleMat);
     m.scale.setScalar(r);
-    m.position.set(x, y, z);
-    m.userData = { base: new V3(x, y, z), phase: i * 1.7, r };
+    m.userData = { angle: THREE.MathUtils.degToRad(deg), rad, y, r, phase: i * 1.7 };
     scene.add(m);
     return m;
   });
 
-  // Environment map rendered from the sky, so the glass and water pick up its colours.
+  // --- Wordmark ------------------------------------------------------------
+  const word = new THREE.Group();
+  scene.add(word);
+  let letters = [];
+  let wordOpacity = 0; // fades in once the font is ready
+  const ink = '#16323c';
+  buildLetters(wordmark, ink).then((ls) => {
+    letters = ls;
+    for (const l of letters) word.add(l.mesh);
+  });
+
+  // --- Environment map from the sky, plus bright "studio" lights for glass ---
   const pmrem = new THREE.PMREMGenerator(renderer);
   const envScene = new THREE.Scene();
   const envSky = new THREE.Mesh(new THREE.SphereGeometry(500, 32, 16), skyMaterial);
   const envSea = new THREE.Mesh(new THREE.CircleGeometry(400, 32), new THREE.MeshBasicMaterial({ color: '#5a7fc8' }));
   envSea.rotation.x = -Math.PI / 2;
   envSea.position.y = -12;
-  // Bright HDR "studio" lights so the glass catches crisp highlights.
   const envSunMat = new THREE.MeshBasicMaterial({ color: '#ffffff' });
   const envSun = new THREE.Mesh(new THREE.SphereGeometry(30, 16, 8), envSunMat);
   const envPanel = new THREE.Mesh(new THREE.PlaneGeometry(160, 60), new THREE.MeshBasicMaterial({ color: new THREE.Color(5, 4.8, 4.6), side: THREE.DoubleSide }));
@@ -898,6 +912,23 @@ export function createWorld(canvas, { reducedMotion = false } = {}) {
   envScene.add(envSky, envSea, envSun, envPanel);
   let envRT = null;
   let envTod = -1;
+  scene.environmentIntensity = 0.3;
+
+  // --- Post-processing -----------------------------------------------------
+  const composer = new EffectComposer(renderer);
+  composer.addPass(new RenderPass(scene, camera));
+  const bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.38, 0.75, 0.82);
+  composer.addPass(bloom);
+  composer.addPass(new OutputPass());
+  const film = new ShaderPass(FilmShader);
+  composer.addPass(film);
+
+  // --- Time of day ---------------------------------------------------------
+  const C = (hex) => new THREE.Color(hex);
+  const day = Object.fromEntries(Object.entries(PALETTE.day).map(([k, v]) => [k, typeof v === 'string' ? C(v) : v]));
+  const dusk = Object.fromEntries(Object.entries(PALETTE.sunset).map(([k, v]) => [k, typeof v === 'string' ? C(v) : v]));
+  const sunDir = new V3();
+
   function updateEnvironment(t) {
     if (envRT && Math.abs(t - envTod) < 0.06) return;
     envTod = t;
@@ -910,23 +941,6 @@ export function createWorld(canvas, { reducedMotion = false } = {}) {
     envRT?.dispose();
     envRT = next;
   }
-  scene.environmentIntensity = 0.3;
-
-  // Post-processing chain: bloom → tone mapping → film grain & vignette.
-  const composer = new EffectComposer(renderer);
-  composer.addPass(new RenderPass(scene, camera));
-  const bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.38, 0.75, 0.82);
-  composer.addPass(bloom);
-  composer.addPass(new OutputPass());
-  const film = new ShaderPass(FilmShader);
-  composer.addPass(film);
-
-  // --- Time of day ---------------------------------------------------------
-
-  const C = (hex) => new THREE.Color(hex);
-  const day = Object.fromEntries(Object.entries(PALETTE.day).map(([k, v]) => [k, typeof v === 'string' ? C(v) : v]));
-  const dusk = Object.fromEntries(Object.entries(PALETTE.sunset).map(([k, v]) => [k, typeof v === 'string' ? C(v) : v]));
-  const sunDir = new V3();
 
   function applyTimeOfDay(t) {
     const mix = (k, target) => target.copy(day[k]).lerp(dusk[k], t);
@@ -948,7 +962,7 @@ export function createWorld(canvas, { reducedMotion = false } = {}) {
     const az = THREE.MathUtils.degToRad(lerp(35, -135, t));
     sunDir.set(Math.cos(el) * Math.sin(az), Math.sin(el), Math.cos(el) * Math.cos(az));
     su.uSunDir.value.copy(sunDir);
-    sun.position.copy(sunDir).multiplyScalar(70);
+    sun.position.copy(sunDir).multiplyScalar(50);
 
     const ou = ocean.material.uniforms;
     mix('deep', ou.uDeep.value);
@@ -960,13 +974,12 @@ export function createWorld(canvas, { reducedMotion = false } = {}) {
     glow.emissiveIntensity = g * 2.6;
     glow.color.set(g > 0.5 ? '#3a2a1a' : '#2c4b55');
     flameMat.emissiveIntensity = 0.8 + g * 2.6;
-    fireLight.intensity = g * 22;
+    fireLight.intensity = g * 14;
     bloom.strength = lerp(0.38, 0.6, t);
     updateEnvironment(t);
   }
 
   // --- Reflections ---------------------------------------------------------
-
   const dir = new V3();
   const bias = new THREE.Matrix4().set(0.5, 0, 0, 0.5, 0, 0.5, 0, 0.5, 0, 0, 0.5, 0.5, 0, 0, 0, 1);
   function renderReflection(cam) {
@@ -975,7 +988,7 @@ export function createWorld(canvas, { reducedMotion = false } = {}) {
     mirrorCam.position.set(cam.position.x, -cam.position.y, cam.position.z);
     mirrorCam.up.set(0, 1, 0);
     mirrorCam.lookAt(dir.add(mirrorCam.position));
-    mirrorCam.fov = Math.min(cam.fov + 18, 110);
+    mirrorCam.fov = Math.min(cam.fov + 24, 120);
     mirrorCam.aspect = cam.aspect;
     mirrorCam.near = cam.near;
     mirrorCam.far = cam.far;
@@ -983,7 +996,9 @@ export function createWorld(canvas, { reducedMotion = false } = {}) {
     mirrorCam.updateMatrixWorld();
     textureMatrix.copy(bias).multiply(mirrorCam.projectionMatrix).multiply(mirrorCam.matrixWorldInverse);
 
+    const wordVisible = word.visible;
     ocean.visible = false;
+    word.visible = false;
     sky.position.copy(mirrorCam.position);
     renderer.clippingPlanes = [clipBelowWater];
     renderer.setRenderTarget(reflectRT);
@@ -992,53 +1007,77 @@ export function createWorld(canvas, { reducedMotion = false } = {}) {
     renderer.setRenderTarget(null);
     renderer.clippingPlanes = [];
     ocean.visible = true;
+    word.visible = wordVisible;
     sky.position.copy(cam.position);
   }
 
-  // --- Camera --------------------------------------------------------------
-
-  const frames = KEYFRAMES.map((k) => ({ pos: new V3(...k.pos), target: new V3(...k.target) }));
-  const camPos = frames[0].pos.clone();
-  const camTarget = frames[0].target.clone();
-  const desiredPos = new V3();
-  const desiredTarget = new V3();
+  // --- Camera rig ----------------------------------------------------------
   let progress = 0;
-  let tod = 0;
-  let todShown = -1;
+  let width = 1, height = 1;
+  const rig = { ...STOPS[0] };
+  const goal = { ...STOPS[0] };
   const orbit = { yaw: 0, pitch: 0, yawGoal: 0, pitchGoal: 0, lastInput: -1e9 };
   const pointer = { x: 0, y: 0, sx: 0, sy: 0 };
-  let width = 1, height = 1;
+  const DEG = Math.PI / 180;
 
-  function computeDesired(f) {
-    const i = clamp(Math.floor(f), 0, frames.length - 1);
-    const j = Math.min(i + 1, frames.length - 1);
+  function stopAt(f) {
+    const i = clamp(Math.floor(f), 0, STOPS.length - 1);
+    const j = Math.min(i + 1, STOPS.length - 1);
     const t = smooth(0, 1, f - i);
-    desiredPos.lerpVectors(frames[i].pos, frames[j].pos, t);
-    desiredTarget.lerpVectors(frames[i].target, frames[j].target, t);
-    const aspect = width / height;
-    if (aspect < 1) {
-      const k = lerp(1.45, 1, clamp((aspect - 0.45) / 0.55, 0, 1));
-      desiredPos.sub(desiredTarget).multiplyScalar(k).add(desiredTarget);
-    }
+    for (const k of ['az', 'el', 'dist', 'side', 'tod']) goal[k] = lerp(STOPS[i][k], STOPS[j][k], t);
   }
 
-  const offset = new V3();
-  const spherical = new THREE.Spherical();
-  function applyOrbit(pos, target) {
-    offset.copy(pos).sub(target);
-    spherical.setFromVector3(offset);
-    spherical.theta += orbit.yaw + pointer.sx * 0.12;
-    spherical.phi = clamp(spherical.phi - orbit.pitch - pointer.sy * 0.05, 0.15, Math.PI / 2 - 0.04);
-    offset.setFromSpherical(spherical);
-    pos.copy(target).add(offset);
+  const portrait = () => width / height < 0.9;
+
+  function placeCamera(az, el, dist) {
+    const a = az * DEG, e = el * DEG;
+    camera.position.set(
+      FOCUS.x + dist * Math.sin(a) * Math.cos(e),
+      FOCUS.y + dist * Math.sin(e),
+      FOCUS.z + dist * Math.cos(a) * Math.cos(e),
+    );
+    camera.lookAt(FOCUS);
   }
 
-  function frameHero(amount) {
-    const portrait = width / height < 0.9;
-    const ox = portrait ? 0 : -0.2 * width * amount;
-    const oy = portrait ? 0.16 * height * amount : 0;
+  // Slide the object into its half of the screen (or lift it above the
+  // bottom text on tall phones) by offsetting the projection.
+  function frameObject(side, heroAmount) {
+    let ox = 0, oy = 0;
+    if (portrait()) oy = 0.05 * height * heroAmount;
+    else ox = -side * 0.24 * width;
     if (Math.abs(ox) + Math.abs(oy) < 0.5) camera.clearViewOffset();
     else camera.setViewOffset(width, height, ox, oy, width, height);
+  }
+
+  // Lay the letters out across the screen, facing the camera, then scatter
+  // them as the visitor scrolls away from the hero.
+  function layoutWord() {
+    const fade = 1 - smooth(0.04, 0.45, progress);
+    const opacity = fade * wordOpacity;
+    word.visible = opacity > 0.01 && letters.length > 0;
+    if (!word.visible) return;
+    const D = camera.position.distanceTo(FOCUS);
+    const visibleW = 2 * D * Math.tan((camera.fov * DEG) / 2) * camera.aspect;
+    const total = letters.reduce((s, l) => s + l.adv, 0) * 1.04;
+    const S = (visibleW * (portrait() ? 0.94 : 0.9)) / total;
+    word.position.copy(FOCUS).add(new V3(0, portrait() ? 0.2 : 0.35, 0));
+    word.quaternion.copy(camera.quaternion);
+    const spread = 1 - fade;
+    let cursor = -total / 2;
+    letters.forEach((l, i) => {
+      const k = (D - l.depth) / D; // keep every letter the same size on screen
+      const cx = cursor + (l.adv * 1.04) / 2;
+      cursor += l.adv * 1.04;
+      const dirn = i < letters.length / 2 ? -1 : 1;
+      l.mesh.position.set(
+        (cx * S + dirn * spread * S * 1.6) * k,
+        (i % 2 ? 1 : -1) * spread * S * 0.9 * k,
+        l.depth,
+      );
+      l.mesh.scale.setScalar(S * k);
+      l.mesh.rotation.z = (i - (letters.length - 1) / 2) * 0.06 * spread;
+      l.mesh.material.opacity = opacity;
+    });
   }
 
   function sizeTargets(w, h, dpr) {
@@ -1056,12 +1095,11 @@ export function createWorld(canvas, { reducedMotion = false } = {}) {
     height = canvas.clientHeight || window.innerHeight;
     sizeTargets(width, height, Math.min(window.devicePixelRatio, maxDpr));
     camera.aspect = width / height;
-    camera.fov = width / height < 0.8 ? 55 : 42;
+    camera.fov = width / height < 0.8 ? 52 : 40;
     camera.updateProjectionMatrix();
   }
 
   // --- Animation -----------------------------------------------------------
-
   const timer = new THREE.Timer();
   let elapsed = 0;
 
@@ -1078,19 +1116,12 @@ export function createWorld(canvas, { reducedMotion = false } = {}) {
       crown.rotation.x = Math.cos(t * 0.7 + phase) * 0.03;
     }
     for (const b of bubbles) {
-      const { base, phase, r } = b.userData;
-      b.position.set(
-        base.x + Math.sin(t * 0.21 + phase) * 1.2,
-        base.y + Math.sin(t * 0.5 + phase) * 0.6,
-        base.z + Math.cos(t * 0.17 + phase) * 1.2,
-      );
-      b.rotation.y = t * 0.1 + phase;
-      const wob = 1 + Math.sin(t * 1.3 + phase) * 0.015;
-      b.scale.set(r * wob, r / wob, r * wob);
+      const u = b.userData;
+      const a = u.angle + t * 0.05;
+      b.position.set(Math.cos(a) * u.rad, u.y + Math.sin(t * 0.5 + u.phase) * 0.4, Math.sin(a) * u.rad);
+      const wob = 1 + Math.sin(t * 1.3 + u.phase) * 0.015;
+      b.scale.set(u.r * wob, u.r / wob, u.r * wob);
     }
-    boat.position.y = 0.05 + Math.sin(t * 1.1) * 0.06;
-    boat.rotation.z = Math.sin(t * 0.9) * 0.03;
-    boat.rotation.x = Math.cos(t * 0.8) * 0.02;
     const flame = fire.userData.flame;
     flame.scale.set(1 + Math.sin(t * 13) * 0.08, 1 + Math.sin(t * 9.3) * 0.18, 1 + Math.cos(t * 11) * 0.08);
     for (const c of clouds) {
@@ -1103,14 +1134,16 @@ export function createWorld(canvas, { reducedMotion = false } = {}) {
     for (const b of birds) {
       const o = b.userData.orbit;
       const a = t * o.speed + o.phase;
-      b.position.set(Math.cos(a) * o.r, o.h + Math.sin(t * 0.8 + o.phase) * 0.8, Math.sin(a) * o.r);
+      b.position.set(Math.cos(a) * o.r, o.h + Math.sin(t * 0.8 + o.phase) * 0.5, Math.sin(a) * o.r);
       b.rotation.y = -a;
       const flap = Math.sin(t * 7 + o.phase * 3) * 0.55;
       b.userData.left.rotation.z = flap;
       b.userData.right.rotation.z = -flap;
     }
+    if (letters.length) wordOpacity = Math.min(1, wordOpacity + dt * 1.5);
   }
 
+  let todShown = -1;
   function draw() {
     camera.updateMatrixWorld();
     renderReflection(camera);
@@ -1127,35 +1160,28 @@ export function createWorld(canvas, { reducedMotion = false } = {}) {
       orbit.yawGoal *= Math.exp(-dt * 0.6);
       orbit.pitchGoal *= Math.exp(-dt * 0.6);
     }
-    const k = 1 - Math.exp(-dt * (reducedMotion ? 10 : 2.6));
+    const k = 1 - Math.exp(-dt * (reducedMotion ? 10 : 2.4));
     orbit.yaw += (orbit.yawGoal - orbit.yaw) * Math.min(1, k * 2);
     orbit.pitch += (orbit.pitchGoal - orbit.pitch) * Math.min(1, k * 2);
     pointer.sx += (pointer.x - pointer.sx) * k;
     pointer.sy += (pointer.y - pointer.sy) * k;
 
-    computeDesired(progress);
-    // Slow "breathing" drift so the shot never feels frozen.
-    if (!reducedMotion) {
-      desiredPos.x += Math.sin(elapsed * 0.23) * 0.7;
-      desiredPos.y += Math.sin(elapsed * 0.31) * 0.35;
-    }
-    applyOrbit(desiredPos, desiredTarget);
-    camPos.lerp(desiredPos, k);
-    camTarget.lerp(desiredTarget, k);
-    camera.position.copy(camPos);
-    camera.lookAt(camTarget);
-    frameHero(1 - smooth(0, 0.8, progress));
+    stopAt(progress);
+    for (const key of ['az', 'el', 'dist', 'side', 'tod']) rig[key] += (goal[key] - rig[key]) * k;
 
-    // "Dive in": the first scroll plunges the camera through a pastel mist.
-    const dive = Math.sin(Math.PI * clamp(progress / 1.1, 0, 1));
-    scene.fog.near = lerp(70, 4, dive);
-    scene.fog.far = lerp(330, 48, dive);
+    const drift = reducedMotion ? 0 : Math.sin(elapsed * 0.11) * 5;
+    const az = rig.az + orbit.yaw + pointer.sx * 9 + drift;
+    const el = clamp(rig.el + orbit.pitch - pointer.sy * 4, 3, 75);
+    const aspect = width / height;
+    const tall = aspect < 1 ? lerp(progress < 0.5 ? 1.2 : 1.55, 1, clamp((aspect - 0.45) / 0.55, 0, 1)) : 1;
+    const dist = rig.dist * tall;
+    placeCamera(az, el, dist);
+    frameObject(rig.side, 1 - smooth(0, 0.8, progress));
+    layoutWord();
 
-    const todGoal = smooth(1.4, 5, progress);
-    tod += (todGoal - tod) * k;
-    if (Math.abs(tod - todShown) > 0.001) {
-      applyTimeOfDay(tod);
-      todShown = tod;
+    if (Math.abs(rig.tod - todShown) > 0.001) {
+      applyTimeOfDay(rig.tod);
+      todShown = rig.tod;
     }
     draw();
   }
@@ -1171,11 +1197,12 @@ export function createWorld(canvas, { reducedMotion = false } = {}) {
     camera.updateProjectionMatrix();
     camera.position.set(...v.pos);
     camera.lookAt(new V3(...v.target));
-    scene.fog.near = 70;
-    scene.fog.far = 330;
+    word.visible = false;
+    bubbles.forEach((b) => (b.visible = false));
     applyTimeOfDay(v.tod);
     draw();
     const url = canvas.toDataURL('image/jpeg', 0.86);
+    bubbles.forEach((b) => (b.visible = true));
     todShown = -1;
     resize();
     return url;
@@ -1199,15 +1226,15 @@ export function createWorld(canvas, { reducedMotion = false } = {}) {
     snapshot,
     renderOnce: frame,
     setProgress(f) {
-      progress = clamp(f, 0, frames.length - 1);
+      progress = clamp(f, 0, STOPS.length - 1);
     },
     setPointer(x, y) {
       pointer.x = x;
       pointer.y = y;
     },
     drag(dx, dy) {
-      orbit.yawGoal = clamp(orbit.yawGoal - dx * 0.006, -Math.PI, Math.PI);
-      orbit.pitchGoal = clamp(orbit.pitchGoal + dy * 0.003, -0.35, 0.5);
+      orbit.yawGoal = clamp(orbit.yawGoal - dx * 0.3, -180, 180);
+      orbit.pitchGoal = clamp(orbit.pitchGoal + dy * 0.12, -10, 30);
       orbit.lastInput = performance.now();
     },
     pause() {

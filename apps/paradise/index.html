@@ -43,23 +43,23 @@
 
     <main>
       <section id="home" class="hero">
-        <div class="hero-inner">
-          <p class="eyebrow light">Welcome to</p>
-          <h1><span data-text="name">Paradise</span></h1>
+        <h1 class="hero-word"><span data-text="name">Paradise</span> <span class="sr">Guesthouse</span></h1>
+
+        <div class="corner corner-bl">
+          <p class="eyebrow light">Island guesthouse</p>
           <p class="hero-tag" data-text="tagline"></p>
-          <div class="hero-cta">
-            <a class="btn btn-sun" href="#book">Check availability</a>
-            <a class="btn btn-ghost" href="#rooms">See the rooms</a>
-          </div>
         </div>
-        <p class="drag-hint" id="dragHint"><span class="drag-dot"></span>Drag to look around the island</p>
-        <a class="dive-card" href="#about">
-          <span>Scroll down <br />&amp; dive in</span>
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v16M5 13l7 7 7-7" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
-        </a>
+
+        <div class="corner corner-br">
+          <a class="btn btn-sun" href="#book">Check availability</a>
+          <a class="btn btn-ghost" href="#rooms">See the rooms</a>
+        </div>
+
+        <p class="hero-hint" id="dragHint"><span class="drag-dot"></span>Drag to turn the island · Scroll to explore</p>
       </section>
 
-      <section id="about" class="panel-section right">
+      <section id="about" class="col-section right">
+        <div class="col">
         <article class="panel reveal">
           <p class="eyebrow">Our island home</p>
           <h2>Slow mornings, salty air, warm welcomes.</h2>
@@ -67,35 +67,43 @@
           <p data-text="introMore"></p>
           <dl class="facts" id="facts"></dl>
         </article>
+        </div>
       </section>
 
-      <section id="rooms" class="wide-section">
+      <section id="rooms" class="col-section left">
+        <div class="col">
         <header class="section-head reveal">
           <p class="eyebrow light">Stay with us</p>
           <h2>Rooms &amp; rates</h2>
           <p>All rates are per night and include breakfast, Wi-Fi and snorkel gear.</p>
         </header>
         <div class="room-grid" id="roomGrid"></div>
+        </div>
       </section>
 
-      <section id="amenities" class="panel-section left">
-        <article class="panel panel-wide reveal">
+      <section id="amenities" class="col-section right">
+        <div class="col">
+        <article class="panel reveal">
           <p class="eyebrow">Included in every stay</p>
           <h2>Everything you need, nothing you don't.</h2>
           <ul class="amenity-grid" id="amenityGrid"></ul>
         </article>
+        </div>
       </section>
 
-      <section id="gallery" class="wide-section">
+      <section id="gallery" class="col-section left">
+        <div class="col">
         <header class="section-head reveal">
           <p class="eyebrow light">A look around</p>
           <h2>Gallery</h2>
         </header>
         <div class="gallery-grid" id="galleryGrid"></div>
+        </div>
       </section>
 
-      <section id="book" class="panel-section left">
-        <article class="panel panel-wide reveal">
+      <section id="book" class="col-section right">
+        <div class="col">
+        <article class="panel reveal">
           <p class="eyebrow">Plan your escape</p>
           <h2>Book a stay</h2>
           <p class="muted">Send us your dates and we'll confirm availability personally, usually within a few hours. No payment is taken online.</p>
@@ -138,9 +146,11 @@
             </div>
           </form>
         </article>
+        </div>
       </section>
 
-      <section id="contact" class="wide-section contact-section">
+      <section id="contact" class="col-section left">
+        <div class="col">
         <header class="section-head reveal">
           <p class="eyebrow light">Find us</p>
           <h2>Location &amp; contact</h2>
@@ -153,6 +163,7 @@
           <div class="panel contact-panel reveal" id="contactPanel"></div>
         </div>
         <div class="reviews" id="reviews"></div>
+        </div>
       </section>
     </main>
 

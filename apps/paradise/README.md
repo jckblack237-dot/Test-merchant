@@ -1,17 +1,20 @@
 # Paradise Guesthouse website
 
-A one-page site for Paradise with an interactive 3D tropical island as the
-backdrop. The scene has a dreamy, cinematic look:
+A one-page site for Paradise built around **one hero object**: the
+guesthouse bungalow on its own sand islet, sitting on mirror-calm water.
 
-- mirror-calm water with real reflections
-- floating iridescent glass bubbles
-- grass that sways in the wind
-- drifting specks of light
-- soft glow and film grain
-
-On the first scroll, the camera "dives in" through a pastel mist. After that it
-flies between scenes for each section, and the sky fades from a soft morning to
-sunset. Visitors can drag the sea or sky to look around the island.
+- **Hero:** a giant 3D **PARADISE** wordmark is woven through the object. Some
+  letters sit in front of the bungalow and palms, and others sit behind them.
+  When the visitor scrolls, the letters scatter away.
+- **Hero text:** the tagline and buttons sit in the bottom corners, clear of
+  the object.
+- **Sections:** every section is a single column on alternating sides. As the
+  visitor scrolls, the camera orbits the bungalow and slides it into the empty
+  half of the screen, so it never sits under text. The light moves from soft
+  morning to sunset on the way down.
+- **Look:** glass bubbles, drifting specks of light, glow and film grain give
+  the scene a soft, dreamy finish. Visitors can drag the sky or sea to turn the
+  island.
 
 Built with [three.js](https://threejs.org/) and Vite. The 3D world is created in
 code, so there are no 3D model files to load.
@@ -60,7 +63,7 @@ shows an estimated total, and then does one of the following:
 | File | Purpose |
 | --- | --- |
 | `src/content.js` | All site content (edit this) |
-| `src/scene.js` | The 3D island, reflections, bubbles, post-processing, camera keyframes, day-to-sunset lighting |
+| `src/scene.js` | The hero object, woven 3D wordmark, reflections, bubbles, post-processing, per-section camera stops (`STOPS`), lighting |
 | `src/main.js` | Page rendering, scroll/camera sync, booking form, lightbox |
 | `src/styles.css` | Styles |
 

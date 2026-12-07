@@ -96,7 +96,7 @@ export const site = {
     { caption: 'The island from above', view: 'aerial', image: null },
     { caption: 'Golden hour on the jetty', view: 'jetty', image: null },
     { caption: 'Sun loungers on the beach', view: 'beach', image: null },
-    { caption: 'Our boat, ready for the reef', view: 'boat', image: null },
+    { caption: 'The leaning palm', view: 'palm', image: null },
     { caption: 'Bonfire nights', view: 'firepit', image: null },
     { caption: 'Sunset behind the palms', view: 'sunset', image: null },
   ],

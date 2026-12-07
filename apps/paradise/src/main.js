@@ -295,7 +295,7 @@ async function setupWorld() {
   let world;
   try {
     const { createWorld } = await import('./scene.js');
-    world = createWorld(canvas, { reducedMotion });
+    world = createWorld(canvas, { reducedMotion, wordmark: site.name.toUpperCase() });
   } catch (e) {
     console.warn('3D scene unavailable, using static background.', e);
     document.body.classList.add('no-webgl');
