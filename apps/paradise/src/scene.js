@@ -1,9 +1,15 @@
 import * as THREE from 'three';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 
 // ---------------------------------------------------------------------------
-// Low-poly tropical island: ocean, guesthouse, cabanas, palms, jetty, boat,
-// bonfire, clouds and birds. The camera follows scroll keyframes and the sky
-// fades from midday to sunset as the visitor moves down the page.
+// Dreamy tropical island: mirror-calm water with real reflections, glass
+// bubbles, wind-blown grass, drifting light motes, bloom and film grain.
+// The camera follows scroll keyframes ("dive in" through a pastel mist on the
+// first scroll) and the sky fades from soft morning to sunset.
 // ---------------------------------------------------------------------------
 
 const V3 = THREE.Vector3;
@@ -38,16 +44,17 @@ export const VIEWS = {
   sunset: { pos: [24, 4, 24], target: [-20, 6, -20], tod: 1 },
 };
 
+// Dreamy pastel palette: soft peach morning → violet-coral sunset.
 const PALETTE = {
   day: {
-    zenith: '#1a72cc', horizon: '#bfe7f6', sun: '#fff0d4', sunI: 2.8,
-    hemiSky: '#cfe9ff', hemiGround: '#e9cf9b', hemiI: 1.15,
-    deep: '#0a6f90', shallow: '#38d8c9', cloud: '#ffffff',
+    zenith: '#86aee8', horizon: '#fde3d6', sun: '#fff0dc', sunI: 2.5,
+    hemiSky: '#e9e6ff', hemiGround: '#f5d6bd', hemiI: 1.1,
+    deep: '#4e7cc6', shallow: '#86e2d6', cloud: '#fff4f0', mote: '#fff4dc',
   },
   sunset: {
-    zenith: '#262b66', horizon: '#ff9763', sun: '#ff9350', sunI: 1.9,
-    hemiSky: '#ffb08a', hemiGround: '#4b3358', hemiI: 0.75,
-    deep: '#1b3a66', shallow: '#3f9fb0', cloud: '#ffbe9c',
+    zenith: '#3a3487', horizon: '#ff9f8d', sun: '#ffab78', sunI: 1.8,
+    hemiSky: '#ffb9aa', hemiGround: '#5a3f7a', hemiI: 0.8,
+    deep: '#3b3a88', shallow: '#6aa9bf', cloud: '#ffc2b4', mote: '#ffd2a8',
   },
 };
 
@@ -60,6 +67,10 @@ function groundY(x, z) {
   const g = 1 - (Math.hypot(x + 1, z + 1.5) / 9) ** 2;
   if (g > 0) y = Math.max(y, 0.35 + 0.9 * Math.sqrt(g));
   return y;
+}
+function grassY(x, z) {
+  const g = 1 - (Math.hypot(x + 1, z + 1.5) / 9) ** 2;
+  return g > 0 ? 0.35 + 0.9 * Math.sqrt(g) : -1;
 }
 
 function rng(seed) {
@@ -85,51 +96,67 @@ function shadowed(obj, cast = true, receive = true) {
 
 // --- Sky -------------------------------------------------------------------
 
+const skyMaterial = new THREE.ShaderMaterial({
+  side: THREE.BackSide,
+  depthWrite: false,
+  fog: false,
+  uniforms: {
+    uZenith: { value: new THREE.Color() },
+    uHorizon: { value: new THREE.Color() },
+    uSun: { value: new THREE.Color() },
+    uSunDir: { value: new V3(0, 1, 0) },
+  },
+  vertexShader: /* glsl */ `
+    varying vec3 vDir;
+    void main() {
+      vDir = position;
+      vec4 p = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      gl_Position = p.xyww;
+    }`,
+  fragmentShader: /* glsl */ `
+    uniform vec3 uZenith, uHorizon, uSun, uSunDir;
+    varying vec3 vDir;
+    void main() {
+      vec3 d = normalize(vDir);
+      float h = d.y;
+      vec3 col = mix(uHorizon, uZenith, pow(clamp(h, 0.0, 1.0), 0.42));
+      if (h < 0.0) col = mix(uHorizon, uHorizon * 0.85, clamp(-h * 4.0, 0.0, 1.0));
+      float s = max(dot(d, normalize(uSunDir)), 0.0);
+      col += uSun * pow(s, 5.0) * 0.32 * (1.2 - clamp(h, 0.0, 1.0));
+      col += uSun * pow(s, 48.0) * 0.6;
+      col = mix(col, uSun * 2.6 + 0.6, smoothstep(0.9988, 0.9994, s));
+      gl_FragColor = vec4(col, 1.0);
+      #include <tonemapping_fragment>
+      #include <colorspace_fragment>
+    }`,
+});
+
 function makeSky() {
-  const material = new THREE.ShaderMaterial({
-    side: THREE.BackSide,
-    depthWrite: false,
-    fog: false,
-    uniforms: {
-      uZenith: { value: new THREE.Color() },
-      uHorizon: { value: new THREE.Color() },
-      uSun: { value: new THREE.Color() },
-      uSunDir: { value: new V3(0, 1, 0) },
-    },
-    vertexShader: /* glsl */ `
-      varying vec3 vDir;
-      void main() {
-        vDir = position;
-        vec4 p = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-        gl_Position = p.xyww;
-      }`,
-    fragmentShader: /* glsl */ `
-      uniform vec3 uZenith, uHorizon, uSun, uSunDir;
-      varying vec3 vDir;
-      void main() {
-        vec3 d = normalize(vDir);
-        float h = d.y;
-        vec3 col = mix(uHorizon, uZenith, pow(clamp(h, 0.0, 1.0), 0.38));
-        if (h < 0.0) col = mix(uHorizon, uHorizon * 0.8, clamp(-h * 4.0, 0.0, 1.0));
-        float s = max(dot(d, normalize(uSunDir)), 0.0);
-        col += uSun * pow(s, 6.0) * 0.28 * (1.2 - clamp(h, 0.0, 1.0));
-        col += uSun * pow(s, 60.0) * 0.5;
-        col = mix(col, uSun * 2.2 + 0.4, smoothstep(0.9990, 0.9995, s));
-        gl_FragColor = vec4(col, 1.0);
-        #include <tonemapping_fragment>
-        #include <colorspace_fragment>
-      }`,
-  });
-  const mesh = new THREE.Mesh(new THREE.SphereGeometry(500, 32, 16), material);
+  const mesh = new THREE.Mesh(new THREE.SphereGeometry(500, 32, 16), skyMaterial);
   mesh.frustumCulled = false;
   mesh.renderOrder = -1;
   return mesh;
 }
 
-// --- Ocean -----------------------------------------------------------------
+// --- Mirror water ------------------------------------------------------------
 
-function makeOcean() {
-  // Grid that is dense near the island and coarse at the horizon.
+// Gentle swell shared by the vertex (height) and fragment (normal) shaders.
+const WAVES_GLSL = /* glsl */ `
+  uniform float uTime;
+  vec3 wave(vec2 p, vec2 d, float f, float s, float a) {
+    d = normalize(d);
+    float ph = dot(p, d) * f + uTime * s;
+    return vec3(a * sin(ph), a * f * cos(ph) * d);
+  }
+  float damp(vec2 p) { return smoothstep(9.0, 24.0, length(p)) * 0.8 + 0.2; }
+  vec3 swell(vec2 p) {
+    return (wave(p, vec2(1.0, 0.3), 0.21, 0.9, 0.16)
+          + wave(p, vec2(-0.4, 1.0), 0.37, 1.3, 0.08)
+          + wave(p, vec2(0.7, -0.7), 0.83, 1.9, 0.03)) * damp(p);
+  }
+`;
+
+function makeOcean(reflectTexture, textureMatrix) {
   const geo = new THREE.PlaneGeometry(2, 2, 200, 200);
   const p = geo.attributes.position;
   for (let i = 0; i < p.count; i++) {
@@ -149,59 +176,67 @@ function makeOcean() {
         uShallow: { value: new THREE.Color() },
         uSunDir: { value: new V3(0, 1, 0) },
         uSunColor: { value: new THREE.Color() },
-        uSky: { value: new THREE.Color() },
+        uReflect: { value: null },
+        uTexMatrix: { value: new THREE.Matrix4() },
       },
     ]),
     vertexShader: /* glsl */ `
-      uniform float uTime;
+      ${WAVES_GLSL}
+      uniform mat4 uTexMatrix;
       varying vec3 vWorld;
-      varying float vH;
+      varying vec4 vRefl;
       #include <fog_pars_vertex>
-      float wave(vec2 p, vec2 d, float f, float s, float a) {
-        return a * sin(dot(p, normalize(d)) * f + uTime * s);
-      }
       void main() {
         vec4 world = modelMatrix * vec4(position, 1.0);
-        float h = wave(world.xz, vec2(1.0, 0.3), 0.22, 1.1, 0.34)
-                + wave(world.xz, vec2(-0.4, 1.0), 0.41, 1.6, 0.17)
-                + wave(world.xz, vec2(0.7, -0.7), 0.93, 2.4, 0.06);
-        float d = length(world.xz);
-        h *= smoothstep(9.0, 22.0, d) * 0.85 + 0.15;
-        world.y += h;
-        vH = h;
+        vRefl = uTexMatrix * vec4(world.x, 0.0, world.z, 1.0);
+        world.y += swell(world.xz).x;
         vWorld = world.xyz;
         vec4 mvPosition = viewMatrix * world;
         gl_Position = projectionMatrix * mvPosition;
         #include <fog_vertex>
       }`,
     fragmentShader: /* glsl */ `
-      uniform float uTime;
-      uniform vec3 uDeep, uShallow, uSunDir, uSunColor, uSky;
+      ${WAVES_GLSL}
+      uniform vec3 uDeep, uShallow, uSunDir, uSunColor;
+      uniform sampler2D uReflect;
       varying vec3 vWorld;
-      varying float vH;
+      varying vec4 vRefl;
       #include <fog_pars_fragment>
       void main() {
-        vec3 n = normalize(cross(dFdx(vWorld), dFdy(vWorld)));
-        if (n.y < 0.0) n = -n;
-        float d = length(vWorld.xz);
-        vec3 base = mix(uDeep, uShallow, 1.0 - smoothstep(12.5, 30.0, d));
+        vec2 p = vWorld.xz;
+        vec3 g = swell(p)
+          + wave(p, vec2(0.3, 1.0), 2.3, 2.6, 0.006)
+          + wave(p, vec2(-1.0, 0.2), 3.7, 3.1, 0.004)
+          + wave(p, vec2(0.8, 0.6), 6.1, 4.0, 0.002);
+        vec3 n = normalize(vec3(-g.y, 1.0, -g.z));
+        float d = length(p);
         vec3 V = normalize(cameraPosition - vWorld);
         vec3 L = normalize(uSunDir);
-        float diff = max(dot(n, L), 0.0) * 0.45 + 0.55;
-        vec3 H = normalize(L + V);
-        float spec = pow(max(dot(n, H), 0.0), 140.0) * 1.6;
+
+        float lagoon = 1.0 - smoothstep(12.5, 32.0, d);
+        vec3 base = mix(uDeep, uShallow, lagoon) * (max(dot(n, L), 0.0) * 0.35 + 0.65);
+
+        vec2 ruv = vRefl.xy / vRefl.w + n.xz * 0.12;
+        vec3 refl = texture2D(uReflect, ruv).rgb;
         float fres = pow(1.0 - max(dot(n, V), 0.0), 3.0);
-        vec3 col = base * diff + uSky * fres * 0.45 + uSunColor * spec;
-        float ring = sin(d * 2.4 - uTime * 1.4) * 0.5 + 0.5;
-        float foam = smoothstep(0.7, 1.0, ring) * (1.0 - smoothstep(12.3, 14.2, d)) * smoothstep(11.5, 12.1, d);
-        col = mix(col, vec3(1.0), foam * 0.45);
-        col += smoothstep(0.36, 0.5, vH) * 0.18;
+        float mirror = clamp(mix(0.22, 0.8, smoothstep(12.0, 36.0, d)) + fres * 0.25, 0.0, 0.94);
+        vec3 col = mix(base, refl, mirror);
+
+        vec3 H = normalize(L + V);
+        col += uSunColor * pow(max(dot(n, H), 0.0), 220.0) * 2.2;
+
+        float ring = sin(d * 2.4 - uTime * 1.2) * 0.5 + 0.5;
+        float foam = smoothstep(0.72, 1.0, ring) * (1.0 - smoothstep(12.3, 14.0, d)) * smoothstep(11.5, 12.1, d);
+        col = mix(col, vec3(1.0), foam * 0.4);
+
         gl_FragColor = vec4(col, 1.0);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
         #include <fog_fragment>
       }`,
   });
+  material.uniforms.uReflect.value = reflectTexture;
+  material.uniforms.uTexMatrix.value = textureMatrix;
   const mesh = new THREE.Mesh(geo, material);
   mesh.frustumCulled = false;
   return mesh;
@@ -222,21 +257,167 @@ function makeIsland() {
     return geo;
   };
 
-  const sand = new THREE.Mesh(bump(new THREE.SphereGeometry(1, 56, 22), 0.03, 1), mat('#f1dcae'));
+  const sand = new THREE.Mesh(bump(new THREE.SphereGeometry(1, 72, 28), 0.025, 1), mat('#f6e2c2', { flatShading: false }));
   sand.scale.set(13, 1.6, 13);
   sand.position.y = -0.6;
-  const grass = new THREE.Mesh(bump(new THREE.SphereGeometry(1, 40, 16), 0.05, 4), mat('#6fae4f'));
+  const grass = new THREE.Mesh(bump(new THREE.SphereGeometry(1, 56, 20), 0.04, 4), mat('#7fba5e', { flatShading: false }));
   grass.scale.set(9, 0.9, 9);
   grass.position.set(-1, 0.35, -1.5);
   g.add(sand, grass);
 
-  // Wet sand ring for a softer shoreline.
-  const wet = new THREE.Mesh(new THREE.RingGeometry(11.6, 13.6, 64), mat('#d9c08c'));
+  const wet = new THREE.Mesh(new THREE.RingGeometry(11.6, 13.6, 96), mat('#e4caa0', { flatShading: false }));
   wet.rotation.x = -Math.PI / 2;
   wet.position.y = 0.02;
   g.add(wet);
   return shadowed(g, false, true);
 }
+
+// --- Wind-blown grass (instanced, swaying in the vertex shader) -------------
+
+function makeGrass(count, time, avoid) {
+  const blade = new THREE.BufferGeometry();
+  blade.setAttribute('position', new THREE.Float32BufferAttribute([-0.05, 0, 0, 0.05, 0, 0, -0.032, 0.5, 0, 0.032, 0.5, 0, 0, 1, 0], 3));
+  blade.setAttribute('normal', new THREE.Float32BufferAttribute(new Array(5).fill([0, 1, 0]).flat(), 3));
+  blade.setIndex([0, 1, 2, 1, 3, 2, 2, 3, 4]);
+
+  const material = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.75, side: THREE.DoubleSide });
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms.uTime = time;
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nuniform float uTime;\nvarying float vBladeH;')
+      .replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+        float hgt = position.y;
+        vec4 root = instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0);
+        float gust = sin(uTime * 1.4 + root.x * 0.45 + root.z * 0.3) * 0.6 + sin(uTime * 2.6 + root.x * 1.7) * 0.25;
+        transformed.x += gust * hgt * hgt * 0.3;
+        transformed.z += cos(uTime * 1.1 + root.z * 0.8) * hgt * hgt * 0.14;
+        vBladeH = hgt;`,
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying float vBladeH;')
+      .replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.rgb *= mix(0.42, 1.2, vBladeH);');
+  };
+
+  const mesh = new THREE.InstancedMesh(blade, material, count);
+  const r = rng(99);
+  const m = new THREE.Matrix4();
+  const q = new THREE.Quaternion();
+  const s = new V3();
+  const pos = new V3();
+  const up = new V3(0, 1, 0);
+  const c = new THREE.Color();
+  const lo = new THREE.Color('#6fae52');
+  const hi = new THREE.Color('#c4e57e');
+  let i = 0;
+  let guard = 0;
+  while (i < count && guard++ < count * 20) {
+    const a = r() * Math.PI * 2;
+    const rad = Math.sqrt(r()) * 8.6;
+    const x = -1 + Math.cos(a) * rad;
+    const z = -1.5 + Math.sin(a) * rad;
+    const gy = grassY(x, z);
+    if (gy < groundY(x, z) - 0.01) continue;
+    if (avoid.some(([ax, az, ar]) => Math.hypot(x - ax, z - az) < ar)) continue;
+    pos.set(x, gy - 0.05, z);
+    q.setFromAxisAngle(up, r() * Math.PI);
+    const h = 0.3 + r() * 0.45;
+    s.set(1 + r() * 0.6, h, 1);
+    m.compose(pos, q, s);
+    mesh.setMatrixAt(i, m);
+    mesh.setColorAt(i, c.copy(lo).lerp(hi, r()));
+    i++;
+  }
+  mesh.count = i;
+  mesh.receiveShadow = true;
+  mesh.frustumCulled = false;
+  return mesh;
+}
+
+// --- Floating light motes ------------------------------------------------------
+
+function makeMotes(count) {
+  const r = rng(5);
+  const pos = new Float32Array(count * 3);
+  const seed = new Float32Array(count);
+  for (let i = 0; i < count; i++) {
+    pos[i * 3] = (r() - 0.5) * 90;
+    pos[i * 3 + 1] = r() * 22;
+    pos[i * 3 + 2] = (r() - 0.5) * 90;
+    seed[i] = r();
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  geo.setAttribute('aSeed', new THREE.BufferAttribute(seed, 1));
+  const material = new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    uniforms: {
+      uTime: { value: 0 },
+      uColor: { value: new THREE.Color('#fff4dc') },
+      uScale: { value: 1 },
+    },
+    vertexShader: /* glsl */ `
+      uniform float uTime, uScale;
+      attribute float aSeed;
+      varying float vAlpha;
+      void main() {
+        vec3 p = position;
+        p.y = mod(p.y + uTime * (0.15 + aSeed * 0.35), 22.0) + 0.4;
+        p.x += sin(uTime * 0.3 + aSeed * 40.0) * 0.8;
+        p.z += cos(uTime * 0.25 + aSeed * 30.0) * 0.8;
+        vec4 mv = modelViewMatrix * vec4(p, 1.0);
+        gl_PointSize = uScale * (1.5 + aSeed * 3.5) * (28.0 / -mv.z);
+        gl_Position = projectionMatrix * mv;
+        float edge = smoothstep(0.4, 2.0, p.y) * (1.0 - smoothstep(18.0, 22.0, p.y));
+        vAlpha = (0.35 + 0.65 * (0.5 + 0.5 * sin(uTime * 1.7 + aSeed * 60.0))) * edge;
+      }`,
+    fragmentShader: /* glsl */ `
+      uniform vec3 uColor;
+      varying float vAlpha;
+      void main() {
+        float d = length(gl_PointCoord - 0.5);
+        float a = smoothstep(0.5, 0.0, d);
+        gl_FragColor = vec4(uColor * a * a * vAlpha * 0.9, 1.0);
+      }`,
+  });
+  const points = new THREE.Points(geo, material);
+  points.frustumCulled = false;
+  return points;
+}
+
+// --- Post-processing: film grain, vignette, soft chromatic fringe -----------
+
+const FilmShader = {
+  uniforms: {
+    tDiffuse: { value: null },
+    uTime: { value: 0 },
+    uGrain: { value: 0.032 },
+    uVignette: { value: 0.32 },
+    uFringe: { value: 0.0009 },
+    uRes: { value: new THREE.Vector2(1, 1) },
+  },
+  vertexShader: /* glsl */ `
+    varying vec2 vUv;
+    void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+  fragmentShader: /* glsl */ `
+    uniform sampler2D tDiffuse;
+    uniform float uTime, uGrain, uVignette, uFringe;
+    uniform vec2 uRes;
+    varying vec2 vUv;
+    float hash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
+    void main() {
+      vec2 c = vUv - 0.5;
+      float r = length(c);
+      vec2 off = c * uFringe * r * 4.0;
+      vec3 col = vec3(texture2D(tDiffuse, vUv + off).r, texture2D(tDiffuse, vUv).g, texture2D(tDiffuse, vUv - off).b);
+      col *= 1.0 - uVignette * smoothstep(0.35, 0.9, r);
+      col += (hash(floor(vUv * uRes) + fract(uTime * 7.0) * 113.0) - 0.5) * uGrain;
+      gl_FragColor = vec4(col, 1.0);
+    }`,
+};
 
 // --- Buildings -------------------------------------------------------------
 
@@ -506,7 +687,7 @@ function makeCloud(r, material) {
   const n = 4 + Math.floor(r() * 4);
   for (let i = 0; i < n; i++) {
     const s = 2.5 + r() * 3.5;
-    const puff = new THREE.Mesh(new THREE.IcosahedronGeometry(s, 0), material);
+    const puff = new THREE.Mesh(new THREE.IcosahedronGeometry(s, 2), material);
     puff.position.set((i - n / 2) * 3.2 + r() * 2, r() * 1.8, (r() - 0.5) * 3);
     puff.scale.y = 0.65;
     g.add(puff);
@@ -527,39 +708,61 @@ function makeBird(material) {
   return g;
 }
 
+// --- Glass bubbles -------------------------------------------------------------
+
+const BUBBLES = [
+  // x, y, z, radius
+  [20, 4.6, 19, 1.9],
+  [-15, 5.5, 13, 2.3],
+  [17, 3.4, 9, 1.4],
+  [-5, 9, -13, 2.9],
+  [14, 1.9, 22, 1.1],
+  [-21, 3.2, -2, 1.7],
+  [5, 12, 5, 1.2],
+  [24, 6.5, -13, 2.5],
+  [-9, 2.4, 22, 0.9],
+];
+
 // ---------------------------------------------------------------------------
 
 export function createWorld(canvas, { reducedMotion = false } = {}) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
   if (!renderer.getContext()) throw new Error('WebGL unavailable');
   const small = Math.min(window.innerWidth, window.innerHeight) < 700;
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio, small ? 1.5 : 2));
+  const maxDpr = small ? 1.5 : 1.75;
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, maxDpr));
   renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = THREE.PCFShadowMap;
+  renderer.shadowMap.type = THREE.VSMShadowMap;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.05;
+  renderer.toneMappingExposure = 1.08;
 
   const scene = new THREE.Scene();
-  scene.fog = new THREE.Fog('#c6ecf6', 80, 360);
+  scene.fog = new THREE.Fog('#fde3d6', 70, 330);
   const camera = new THREE.PerspectiveCamera(42, 1, 0.1, 1200);
 
-  // Lights
-  const hemi = new THREE.HemisphereLight('#cfe9ff', '#e9cf9b', 1.1);
-  const sun = new THREE.DirectionalLight('#fff0d4', 2.8);
+  // Lights — soft, blurred shadows for a dreamy feel.
+  const hemi = new THREE.HemisphereLight('#e9e6ff', '#f5d6bd', 1.1);
+  const sun = new THREE.DirectionalLight('#fff0dc', 2.5);
   sun.castShadow = true;
   sun.shadow.mapSize.set(small ? 1024 : 2048, small ? 1024 : 2048);
   Object.assign(sun.shadow.camera, { left: -24, right: 24, top: 24, bottom: -24, near: 1, far: 160 });
-  sun.shadow.bias = -0.0006;
-  sun.shadow.normalBias = 0.04;
+  sun.shadow.radius = 7;
+  sun.shadow.blurSamples = 12;
+  sun.shadow.bias = -0.0004;
   const fireLight = new THREE.PointLight('#ff8a3d', 0, 14, 1.6);
   scene.add(hemi, sun, sun.target, fireLight);
 
-  // Shared glowing material for windows, lantern and fire.
   const glow = new THREE.MeshStandardMaterial({ color: '#2c4b55', emissive: '#ffb45c', emissiveIntensity: 0, roughness: 0.4, flatShading: true });
-  const flameMat = new THREE.MeshStandardMaterial({ color: '#ff9a3d', emissive: '#ff7a1a', emissiveIntensity: 0.6, flatShading: true });
+  const flameMat = new THREE.MeshStandardMaterial({ color: '#ff9a3d', emissive: '#ff7a1a', emissiveIntensity: 0.8, flatShading: true });
+
+  // Planar reflection target for the mirror water.
+  const reflectRT = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType });
+  const textureMatrix = new THREE.Matrix4();
+  const mirrorCam = new THREE.PerspectiveCamera();
+  const clipBelowWater = new THREE.Plane(new V3(0, 1, 0), 0.05);
 
   const sky = makeSky();
-  const ocean = makeOcean();
+  const ocean = makeOcean(reflectRT.texture, textureMatrix);
   scene.add(sky, ocean, makeIsland());
 
   const place = (obj, x, z, rotY = 0, yOff = 0) => {
@@ -601,14 +804,22 @@ export function createWorld(canvas, { reducedMotion = false } = {}) {
   const fire = place(makeFirepit(flameMat), -3.5, 7, 0);
   fireLight.position.set(-3.5, groundY(-3.5, 7) + 1.2, 7);
 
-  const rockMat = mat('#9a948c');
+  const timeUniform = { value: 0 };
+  scene.add(
+    makeGrass(small ? 5000 : 11000, timeUniform, [
+      [0, -2.2, 4.2], [-7, 2, 2.6], [7.2, 1.2, 2.6], [-3.5, 7, 2.4],
+    ]),
+  );
+
+  const rockMat = mat('#a49c95', { flatShading: false });
   const rr = rng(7);
   for (let i = 0; i < 10; i++) {
     const a = rr() * Math.PI * 2;
     const rad = 11.5 + rr() * 2.5;
-    const rock = new THREE.Mesh(new THREE.DodecahedronGeometry(0.3 + rr() * 0.6, 0), rockMat);
+    const rock = new THREE.Mesh(new THREE.DodecahedronGeometry(0.3 + rr() * 0.6, 1), rockMat);
     rock.position.set(Math.cos(a) * rad, -0.05, Math.sin(a) * rad);
     rock.rotation.set(rr() * 3, rr() * 3, 0);
+    rock.scale.y = 0.7;
     if (Math.abs(rock.position.x - 2.5) > 2 || rock.position.z < 9) scene.add(shadowed(rock));
   }
 
@@ -618,7 +829,7 @@ export function createWorld(canvas, { reducedMotion = false } = {}) {
     scene.add(islet);
   });
 
-  const cloudMat = new THREE.MeshStandardMaterial({ color: '#ffffff', emissive: '#ffffff', emissiveIntensity: 0.35, flatShading: true, roughness: 1, fog: false });
+  const cloudMat = new THREE.MeshStandardMaterial({ color: '#ffffff', emissive: '#ffffff', emissiveIntensity: 0.45, roughness: 1, fog: false });
   const clouds = [];
   const cr = rng(42);
   for (let i = 0; i < 12; i++) {
@@ -629,7 +840,7 @@ export function createWorld(canvas, { reducedMotion = false } = {}) {
     scene.add(c);
   }
 
-  const birdMat = new THREE.MeshBasicMaterial({ color: '#2b3a40', side: THREE.DoubleSide });
+  const birdMat = new THREE.MeshBasicMaterial({ color: '#4a4660', side: THREE.DoubleSide });
   const birds = [];
   for (let i = 0; i < 6; i++) {
     const b = makeBird(birdMat);
@@ -639,48 +850,149 @@ export function createWorld(canvas, { reducedMotion = false } = {}) {
     scene.add(b);
   }
 
+  const motes = makeMotes(small ? 260 : 520);
+  scene.add(motes);
+
+  // Iridescent glass bubbles drifting around the island.
+  const bubbleMat = new THREE.MeshPhysicalMaterial({
+    color: '#ffffff',
+    metalness: 0,
+    roughness: 0.03,
+    transmission: 1,
+    thickness: 4.5,
+    ior: 1.45,
+    attenuationColor: '#efe4ff',
+    attenuationDistance: 10,
+    specularIntensity: 1,
+    iridescence: 1,
+    iridescenceIOR: 1.28,
+    iridescenceThicknessMinimum: 180,
+    iridescenceThicknessMaximum: 620,
+    clearcoat: 1,
+    clearcoatRoughness: 0.04,
+    envMapIntensity: 2.6,
+  });
+  const bubbleGeo = new THREE.SphereGeometry(1, 48, 32);
+  const bubbles = BUBBLES.slice(0, small ? 5 : BUBBLES.length).map(([x, y, z, r], i) => {
+    const m = new THREE.Mesh(bubbleGeo, bubbleMat);
+    m.scale.setScalar(r);
+    m.position.set(x, y, z);
+    m.userData = { base: new V3(x, y, z), phase: i * 1.7, r };
+    scene.add(m);
+    return m;
+  });
+
+  // Environment map rendered from the sky, so the glass and water pick up its colours.
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  const envScene = new THREE.Scene();
+  const envSky = new THREE.Mesh(new THREE.SphereGeometry(500, 32, 16), skyMaterial);
+  const envSea = new THREE.Mesh(new THREE.CircleGeometry(400, 32), new THREE.MeshBasicMaterial({ color: '#5a7fc8' }));
+  envSea.rotation.x = -Math.PI / 2;
+  envSea.position.y = -12;
+  // Bright HDR "studio" lights so the glass catches crisp highlights.
+  const envSunMat = new THREE.MeshBasicMaterial({ color: '#ffffff' });
+  const envSun = new THREE.Mesh(new THREE.SphereGeometry(30, 16, 8), envSunMat);
+  const envPanel = new THREE.Mesh(new THREE.PlaneGeometry(160, 60), new THREE.MeshBasicMaterial({ color: new THREE.Color(5, 4.8, 4.6), side: THREE.DoubleSide }));
+  envPanel.position.set(-180, 160, 120);
+  envPanel.lookAt(0, 0, 0);
+  envScene.add(envSky, envSea, envSun, envPanel);
+  let envRT = null;
+  let envTod = -1;
+  function updateEnvironment(t) {
+    if (envRT && Math.abs(t - envTod) < 0.06) return;
+    envTod = t;
+    envSea.material.color.copy(ocean.material.uniforms.uDeep.value);
+    envSunMat.color.copy(sun.color).multiplyScalar(8);
+    envSun.position.copy(sunDir).multiplyScalar(400);
+    const next = pmrem.fromScene(envScene, 0.02, 0.1, 1000);
+    bubbleMat.envMap = next.texture;
+    scene.environment = next.texture;
+    envRT?.dispose();
+    envRT = next;
+  }
+  scene.environmentIntensity = 0.3;
+
+  // Post-processing chain: bloom → tone mapping → film grain & vignette.
+  const composer = new EffectComposer(renderer);
+  composer.addPass(new RenderPass(scene, camera));
+  const bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.38, 0.75, 0.82);
+  composer.addPass(bloom);
+  composer.addPass(new OutputPass());
+  const film = new ShaderPass(FilmShader);
+  composer.addPass(film);
+
   // --- Time of day ---------------------------------------------------------
 
   const C = (hex) => new THREE.Color(hex);
   const day = Object.fromEntries(Object.entries(PALETTE.day).map(([k, v]) => [k, typeof v === 'string' ? C(v) : v]));
   const dusk = Object.fromEntries(Object.entries(PALETTE.sunset).map(([k, v]) => [k, typeof v === 'string' ? C(v) : v]));
-  const tmp = new THREE.Color();
   const sunDir = new V3();
 
   function applyTimeOfDay(t) {
     const mix = (k, target) => target.copy(day[k]).lerp(dusk[k], t);
-    mix('zenith', sky.material.uniforms.uZenith.value);
-    mix('horizon', sky.material.uniforms.uHorizon.value);
-    mix('sun', sky.material.uniforms.uSun.value);
+    const su = skyMaterial.uniforms;
+    mix('zenith', su.uZenith.value);
+    mix('horizon', su.uHorizon.value);
+    mix('sun', su.uSun.value);
     mix('horizon', scene.fog.color);
     mix('sun', sun.color);
     mix('hemiSky', hemi.color);
     mix('hemiGround', hemi.groundColor);
     mix('cloud', cloudMat.color);
     mix('cloud', cloudMat.emissive);
+    mix('mote', motes.material.uniforms.uColor.value);
     sun.intensity = lerp(day.sunI, dusk.sunI, t);
     hemi.intensity = lerp(day.hemiI, dusk.hemiI, t);
 
-    const el = THREE.MathUtils.degToRad(lerp(55, 4.5, t));
+    const el = THREE.MathUtils.degToRad(lerp(38, 4.5, t));
     const az = THREE.MathUtils.degToRad(lerp(35, -135, t));
     sunDir.set(Math.cos(el) * Math.sin(az), Math.sin(el), Math.cos(el) * Math.cos(az));
-    sky.material.uniforms.uSunDir.value.copy(sunDir);
+    su.uSunDir.value.copy(sunDir);
     sun.position.copy(sunDir).multiplyScalar(70);
 
     const ou = ocean.material.uniforms;
     mix('deep', ou.uDeep.value);
     mix('shallow', ou.uShallow.value);
     ou.uSunColor.value.copy(sun.color);
-    ou.uSky.value.copy(tmp.copy(day.zenith).lerp(dusk.horizon, t));
     ou.uSunDir.value.copy(sunDir);
-    ou.fogColor.value.copy(scene.fog.color);
 
     const g = smooth(0.45, 0.95, t);
-    glow.emissiveIntensity = g * 2.4;
+    glow.emissiveIntensity = g * 2.6;
     glow.color.set(g > 0.5 ? '#3a2a1a' : '#2c4b55');
-    flameMat.emissiveIntensity = 0.6 + g * 2.4;
+    flameMat.emissiveIntensity = 0.8 + g * 2.6;
     fireLight.intensity = g * 22;
-    renderer.toneMappingExposure = lerp(1.05, 1.15, t);
+    bloom.strength = lerp(0.38, 0.6, t);
+    updateEnvironment(t);
+  }
+
+  // --- Reflections ---------------------------------------------------------
+
+  const dir = new V3();
+  const bias = new THREE.Matrix4().set(0.5, 0, 0, 0.5, 0, 0.5, 0, 0.5, 0, 0, 0.5, 0.5, 0, 0, 0, 1);
+  function renderReflection(cam) {
+    cam.getWorldDirection(dir);
+    dir.y = -dir.y;
+    mirrorCam.position.set(cam.position.x, -cam.position.y, cam.position.z);
+    mirrorCam.up.set(0, 1, 0);
+    mirrorCam.lookAt(dir.add(mirrorCam.position));
+    mirrorCam.fov = Math.min(cam.fov + 18, 110);
+    mirrorCam.aspect = cam.aspect;
+    mirrorCam.near = cam.near;
+    mirrorCam.far = cam.far;
+    mirrorCam.updateProjectionMatrix();
+    mirrorCam.updateMatrixWorld();
+    textureMatrix.copy(bias).multiply(mirrorCam.projectionMatrix).multiply(mirrorCam.matrixWorldInverse);
+
+    ocean.visible = false;
+    sky.position.copy(mirrorCam.position);
+    renderer.clippingPlanes = [clipBelowWater];
+    renderer.setRenderTarget(reflectRT);
+    renderer.clear();
+    renderer.render(scene, mirrorCam);
+    renderer.setRenderTarget(null);
+    renderer.clippingPlanes = [];
+    ocean.visible = true;
+    sky.position.copy(cam.position);
   }
 
   // --- Camera --------------------------------------------------------------
@@ -703,7 +1015,6 @@ export function createWorld(canvas, { reducedMotion = false } = {}) {
     const t = smooth(0, 1, f - i);
     desiredPos.lerpVectors(frames[i].pos, frames[j].pos, t);
     desiredTarget.lerpVectors(frames[i].target, frames[j].target, t);
-    // Pull back on tall / narrow screens so the island still fits.
     const aspect = width / height;
     if (aspect < 1) {
       const k = lerp(1.45, 1, clamp((aspect - 0.45) / 0.55, 0, 1));
@@ -716,14 +1027,12 @@ export function createWorld(canvas, { reducedMotion = false } = {}) {
   function applyOrbit(pos, target) {
     offset.copy(pos).sub(target);
     spherical.setFromVector3(offset);
-    spherical.theta += orbit.yaw + pointer.sx * 0.06;
-    spherical.phi = clamp(spherical.phi - orbit.pitch - pointer.sy * 0.03, 0.15, Math.PI / 2 - 0.04);
+    spherical.theta += orbit.yaw + pointer.sx * 0.12;
+    spherical.phi = clamp(spherical.phi - orbit.pitch - pointer.sy * 0.05, 0.15, Math.PI / 2 - 0.04);
     offset.setFromSpherical(spherical);
     pos.copy(target).add(offset);
   }
 
-  // In the hero, slide the island out from under the headline: to the right
-  // on wide screens, upwards on tall ones. Fades out as the visitor scrolls.
   function frameHero(amount) {
     const portrait = width / height < 0.9;
     const ox = portrait ? 0 : -0.2 * width * amount;
@@ -732,10 +1041,20 @@ export function createWorld(canvas, { reducedMotion = false } = {}) {
     else camera.setViewOffset(width, height, ox, oy, width, height);
   }
 
+  function sizeTargets(w, h, dpr) {
+    renderer.setPixelRatio(dpr);
+    renderer.setSize(w, h, false);
+    composer.setPixelRatio(dpr);
+    composer.setSize(w, h);
+    const rs = small ? 0.4 : 0.5;
+    reflectRT.setSize(Math.round(w * dpr * rs), Math.round(h * dpr * rs));
+    film.uniforms.uRes.value.set(w * dpr * 0.6, h * dpr * 0.6);
+  }
+
   function resize() {
     width = canvas.clientWidth || window.innerWidth;
     height = canvas.clientHeight || window.innerHeight;
-    renderer.setSize(width, height, false);
+    sizeTargets(width, height, Math.min(window.devicePixelRatio, maxDpr));
     camera.aspect = width / height;
     camera.fov = width / height < 0.8 ? 55 : 42;
     camera.updateProjectionMatrix();
@@ -749,15 +1068,29 @@ export function createWorld(canvas, { reducedMotion = false } = {}) {
   function animateWorld(dt) {
     elapsed += dt * (reducedMotion ? 0.35 : 1);
     const t = elapsed;
+    timeUniform.value = t;
     ocean.material.uniforms.uTime.value = t;
+    motes.material.uniforms.uTime.value = t;
+    film.uniforms.uTime.value = t;
     for (const p of palms) {
       const { crown, phase } = p.userData;
       crown.rotation.z = Math.sin(t * 0.9 + phase) * 0.05;
       crown.rotation.x = Math.cos(t * 0.7 + phase) * 0.03;
     }
-    boat.position.y = 0.08 + Math.sin(t * 1.3) * 0.12;
-    boat.rotation.z = Math.sin(t * 1.1) * 0.05;
-    boat.rotation.x = Math.cos(t * 0.9) * 0.03;
+    for (const b of bubbles) {
+      const { base, phase, r } = b.userData;
+      b.position.set(
+        base.x + Math.sin(t * 0.21 + phase) * 1.2,
+        base.y + Math.sin(t * 0.5 + phase) * 0.6,
+        base.z + Math.cos(t * 0.17 + phase) * 1.2,
+      );
+      b.rotation.y = t * 0.1 + phase;
+      const wob = 1 + Math.sin(t * 1.3 + phase) * 0.015;
+      b.scale.set(r * wob, r / wob, r * wob);
+    }
+    boat.position.y = 0.05 + Math.sin(t * 1.1) * 0.06;
+    boat.rotation.z = Math.sin(t * 0.9) * 0.03;
+    boat.rotation.x = Math.cos(t * 0.8) * 0.02;
     const flame = fire.userData.flame;
     flame.scale.set(1 + Math.sin(t * 13) * 0.08, 1 + Math.sin(t * 9.3) * 0.18, 1 + Math.cos(t * 11) * 0.08);
     for (const c of clouds) {
@@ -778,6 +1111,13 @@ export function createWorld(canvas, { reducedMotion = false } = {}) {
     }
   }
 
+  function draw() {
+    camera.updateMatrixWorld();
+    renderReflection(camera);
+    sky.position.copy(camera.position);
+    composer.render();
+  }
+
   function frame(timestamp) {
     timer.update(timestamp);
     const dt = Math.min(timer.getDelta(), 0.1);
@@ -787,13 +1127,18 @@ export function createWorld(canvas, { reducedMotion = false } = {}) {
       orbit.yawGoal *= Math.exp(-dt * 0.6);
       orbit.pitchGoal *= Math.exp(-dt * 0.6);
     }
-    const k = 1 - Math.exp(-dt * (reducedMotion ? 10 : 3.2));
+    const k = 1 - Math.exp(-dt * (reducedMotion ? 10 : 2.6));
     orbit.yaw += (orbit.yawGoal - orbit.yaw) * Math.min(1, k * 2);
     orbit.pitch += (orbit.pitchGoal - orbit.pitch) * Math.min(1, k * 2);
     pointer.sx += (pointer.x - pointer.sx) * k;
     pointer.sy += (pointer.y - pointer.sy) * k;
 
     computeDesired(progress);
+    // Slow "breathing" drift so the shot never feels frozen.
+    if (!reducedMotion) {
+      desiredPos.x += Math.sin(elapsed * 0.23) * 0.7;
+      desiredPos.y += Math.sin(elapsed * 0.31) * 0.35;
+    }
     applyOrbit(desiredPos, desiredTarget);
     camPos.lerp(desiredPos, k);
     camTarget.lerp(desiredTarget, k);
@@ -801,34 +1146,37 @@ export function createWorld(canvas, { reducedMotion = false } = {}) {
     camera.lookAt(camTarget);
     frameHero(1 - smooth(0, 0.8, progress));
 
+    // "Dive in": the first scroll plunges the camera through a pastel mist.
+    const dive = Math.sin(Math.PI * clamp(progress / 1.1, 0, 1));
+    scene.fog.near = lerp(70, 4, dive);
+    scene.fog.far = lerp(330, 48, dive);
+
     const todGoal = smooth(1.4, 5, progress);
     tod += (todGoal - tod) * k;
     if (Math.abs(tod - todShown) > 0.001) {
       applyTimeOfDay(tod);
       todShown = tod;
     }
-    sky.position.copy(camera.position);
-    renderer.render(scene, camera);
+    draw();
   }
 
   // Render a still of a named viewpoint and return it as a JPEG data URL.
   function snapshot(name, w = 640, h = 440) {
     const v = VIEWS[name];
     if (!v) return null;
-    renderer.setPixelRatio(1);
-    renderer.setSize(w, h, false);
+    sizeTargets(w, h, 1);
     camera.clearViewOffset();
     camera.aspect = w / h;
     camera.fov = 42;
     camera.updateProjectionMatrix();
     camera.position.set(...v.pos);
     camera.lookAt(new V3(...v.target));
-    sky.position.copy(camera.position);
+    scene.fog.near = 70;
+    scene.fog.far = 330;
     applyTimeOfDay(v.tod);
-    renderer.render(scene, camera);
+    draw();
     const url = canvas.toDataURL('image/jpeg', 0.86);
     todShown = -1;
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, small ? 1.5 : 2));
     resize();
     return url;
   }

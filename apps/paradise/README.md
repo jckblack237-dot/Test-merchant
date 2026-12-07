@@ -1,9 +1,17 @@
 # Paradise Guesthouse website
 
 A one-page site for Paradise with an interactive 3D tropical island as the
-backdrop. As visitors scroll, the camera flies between scenes for each section,
-and the sky fades from midday to sunset. Visitors can drag the sea or sky to
-look around the island.
+backdrop. The scene has a dreamy, cinematic look:
+
+- mirror-calm water with real reflections
+- floating iridescent glass bubbles
+- grass that sways in the wind
+- drifting specks of light
+- soft glow and film grain
+
+On the first scroll, the camera "dives in" through a pastel mist. After that it
+flies between scenes for each section, and the sky fades from a soft morning to
+sunset. Visitors can drag the sea or sky to look around the island.
 
 Built with [three.js](https://threejs.org/) and Vite. The 3D world is created in
 code, so there are no 3D model files to load.
@@ -52,7 +60,7 @@ shows an estimated total, and then does one of the following:
 | File | Purpose |
 | --- | --- |
 | `src/content.js` | All site content (edit this) |
-| `src/scene.js` | The 3D island, camera keyframes, day-to-sunset lighting |
+| `src/scene.js` | The 3D island, reflections, bubbles, post-processing, camera keyframes, day-to-sunset lighting |
 | `src/main.js` | Page rendering, scroll/camera sync, booking form, lightbox |
 | `src/styles.css` | Styles |
 
