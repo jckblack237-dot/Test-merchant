@@ -1,3 +1,5 @@
+import Lenis from 'lenis';
+import 'lenis/dist/lenis.css';
 import './styles.css';
 import { site } from './content.js';
 import { icon } from './icons.js';
@@ -271,8 +273,10 @@ function setupLightbox() {
     if (!tile) return;
     show(Number(tile.dataset.index));
     box.showModal();
+    lenis?.stop();
   });
   $('#lbClose').addEventListener('click', () => box.close());
+  box.addEventListener('close', () => lenis?.start());
   $('#lbPrev').addEventListener('click', () => show(index - 1));
   $('#lbNext').addEventListener('click', () => show(index + 1));
   box.addEventListener('click', (e) => e.target === box && box.close());
@@ -280,6 +284,102 @@ function setupLightbox() {
     if (e.key === 'ArrowLeft') show(index - 1);
     if (e.key === 'ArrowRight') show(index + 1);
   });
+}
+
+// --- Smooth scroll ---------------------------------------------------------------
+
+let lenis = null;
+function setupSmoothScroll() {
+  if (reducedMotion) return;
+  // Momentum scrolling so the camera and content glide instead of stepping
+  // with each wheel notch. Touch keeps native scrolling.
+  lenis = new Lenis({ autoRaf: true, lerp: 0.085, anchors: true });
+}
+
+// Shared "where are we" state for the nav and the rail.
+function setActiveSection(f) {
+  const active = Math.round(f);
+  $$('[data-nav]').forEach((a) => a.classList.toggle('active', Number(a.dataset.nav) === active));
+  $$('[data-rail]').forEach((a) => a.classList.toggle('active', Number(a.dataset.rail) === active));
+}
+
+function setupRail() {
+  const rail = $('#rail');
+  const update = () => {
+    const max = document.documentElement.scrollHeight - window.innerHeight;
+    rail.style.setProperty('--rail', max > 0 ? (window.scrollY / max).toFixed(4) : 0);
+    $('#nav').classList.toggle('solid', window.scrollY > 40);
+  };
+  update();
+  window.addEventListener('scroll', update, { passive: true });
+  window.addEventListener('resize', update);
+}
+
+// --- Content moving through 3D space ---------------------------------------------
+//
+// Cards and panels tilt back as they rise into view, sit flat while centred
+// (so they're easy to read and use), and tip forward and recede as they leave.
+// Positions come from layout (offsetTop), never from transformed rects.
+
+function setupTilt() {
+  if (reducedMotion) return;
+  const els = $$('.section-head, .col > .panel, .room, .tile, .map-panel, .contact-panel, .review');
+  els.forEach((el) => el.classList.add('tilt3d'));
+  let items = [];
+  const absTop = (el) => {
+    let y = 0;
+    for (let n = el; n; n = n.offsetParent) y += n.offsetTop;
+    return y;
+  };
+  const measure = () => {
+    items = els.map((el) => ({
+      el,
+      top: absTop(el),
+      h: el.offsetHeight,
+      side: el.closest('.col-section')?.classList.contains('right') ? -1 : 1,
+    }));
+  };
+  const ease = (a, b, x) => {
+    const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
+    return t * t * (3 - 2 * t);
+  };
+  let queued = false;
+  const apply = () => {
+    queued = false;
+    const vh = window.innerHeight;
+    const sy = window.scrollY;
+    for (const it of items) {
+      const center = it.top + Math.min(it.h, vh) / 2 - sy;
+      const t = (center - vh / 2) / (vh * 0.7); // -1 above, 0 centred, +1 below
+      if (Math.abs(t) > 2) continue;
+      const a = ease(0.18, 1.1, Math.abs(t)) * Math.sign(t);
+      const depth = Math.abs(a);
+      const ty = (a * 36).toFixed(1);
+      const tz = (-depth * 170).toFixed(1);
+      const rx = (a * 16).toFixed(2);
+      const ry = (it.side * depth * 9).toFixed(2);
+      it.el.style.transform =
+        'perspective(1200px) translate3d(0, ' + ty + 'px, ' + tz + 'px) rotateX(' + rx + 'deg) rotateY(' + ry + 'deg)';
+      it.el.style.opacity = (1 - ease(0.8, 1.25, Math.abs(t)) * 0.75).toFixed(3);
+    }
+  };
+  const queue = () => {
+    if (!queued) {
+      queued = true;
+      requestAnimationFrame(apply);
+    }
+  };
+  measure();
+  apply();
+  window.addEventListener('scroll', queue, { passive: true });
+  window.addEventListener('resize', () => {
+    measure();
+    queue();
+  });
+  new ResizeObserver(() => {
+    measure();
+    queue();
+  }).observe(document.querySelector('main'));
 }
 
 // --- 3D world --------------------------------------------------------------
@@ -315,14 +415,26 @@ async function setupWorld() {
     img.src = cache.get(view);
   }
 
-  // Scroll → camera progress through section keyframes.
+  // Scroll → 3D. The pinned hero drives the fly-in (0..1); after that the
+  // camera moves through one stop per section, measured between section
+  // centres (the hero "centre" is the moment its pinned stage releases).
+  const hero = $('#home');
+  const hint = $('#dragHint');
   const sections = $$('main > section');
-  const navLinks = $$('[data-nav]');
   let centers = [];
+  let heroRun = 1;
   const measure = () => {
+    heroRun = Math.max(1, hero.offsetHeight - window.innerHeight);
     centers = sections.map((s) => s.offsetTop + s.offsetHeight / 2);
+    centers[0] = hero.offsetTop + hero.offsetHeight - window.innerHeight / 2;
   };
   const onScroll = () => {
+    const scrub = Math.min(1, Math.max(0, window.scrollY / heroRun));
+    world.setHeroScrub(scrub);
+    hero.style.setProperty('--scrub', scrub.toFixed(3));
+    hero.classList.toggle('scrubbed', scrub > 0.42);
+    if (scrub > 0.05) hint?.classList.add('used');
+
     const y = window.scrollY + window.innerHeight / 2;
     let f = 0;
     if (y <= centers[0]) f = 0;
@@ -336,9 +448,7 @@ async function setupWorld() {
       }
     }
     world.setProgress(f);
-    const active = Math.round(f);
-    navLinks.forEach((a) => a.classList.toggle('active', Number(a.dataset.nav) === active));
-    $('#nav').classList.toggle('solid', window.scrollY > 40);
+    setActiveSection(f);
   };
   measure();
   onScroll();
@@ -359,7 +469,6 @@ async function setupWorld() {
 
   // Drag on the open sky/sea to orbit; gentle parallax from the mouse.
   let dragging = null;
-  const hint = $('#dragHint');
   canvas.addEventListener('pointerdown', (e) => {
     dragging = { x: e.clientX, y: e.clientY, id: e.pointerId };
     canvas.setPointerCapture(e.pointerId);
@@ -401,4 +510,7 @@ setupBooking();
 setupNav();
 setupLightbox();
 setupReveal();
+setupSmoothScroll();
+setupRail();
+setupTilt();
 setupWorld();

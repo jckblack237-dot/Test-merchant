@@ -456,21 +456,91 @@ section {
 
 .reveal {
   opacity: 0;
-  transform: translateY(28px);
-  transition: opacity 0.8s ease, transform 0.8s cubic-bezier(0.2, 0.7, 0.2, 1);
+  transition: opacity 0.9s ease;
 }
 .reveal.in {
   opacity: 1;
-  transform: none;
+}
+/* Content that tilts through 3D space as it scrolls (driven from main.js). */
+.tilt3d {
+  will-change: transform;
+  transform-origin: 50% 50%;
+  backface-visibility: hidden;
 }
 
 /* ---------- Hero ---------- */
 
 .hero {
-  min-height: 100vh;
-  min-height: 100svh;
+  /* Tall section with a sticky stage: scrolling through it drives the
+     fly-in through the wordmark while the hero stays pinned. */
+  min-height: 260vh;
   padding: 0;
   color: #fff;
+}
+.hero-stage {
+  position: sticky;
+  top: 0;
+  height: 100vh;
+  height: 100svh;
+}
+.no-webgl .hero {
+  min-height: 100vh;
+}
+.hero .corner,
+.hero-hint,
+.fly-cue {
+  opacity: calc(1 - var(--scrub, 0) * 2.4);
+  translate: 0 calc(var(--scrub, 0) * 36px);
+}
+.hero.scrubbed .corner,
+.hero.scrubbed .hero-hint,
+.hero.scrubbed .fly-cue {
+  pointer-events: none;
+  visibility: hidden;
+}
+.fly-cue {
+  position: absolute;
+  left: 50%;
+  bottom: clamp(28px, 6vh, 56px);
+  margin-left: -70px;
+  width: 140px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  color: #fff;
+  text-decoration: none;
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  text-shadow: 0 2px 14px rgba(20, 40, 60, 0.4);
+}
+.fly-line {
+  position: relative;
+  width: 2px;
+  height: 46px;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.35);
+  overflow: hidden;
+}
+.fly-line::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: #fff;
+  animation: fly-line 1.8s cubic-bezier(0.6, 0, 0.3, 1) infinite;
+}
+@keyframes fly-line {
+  0% {
+    transform: translateY(-100%);
+  }
+  100% {
+    transform: translateY(100%);
+  }
+}
+.no-webgl .fly-cue {
+  display: none;
 }
 /* The headline lives in the 3D scene as letters woven through the object;
    this copy is for search engines, screen readers and the no-WebGL fallback. */
@@ -578,6 +648,93 @@ section {
   }
   .hero-hint {
     top: 84px;
+  }
+  .fly-cue {
+    display: none;
+  }
+}
+
+/* ---------- Section rail ---------- */
+
+.rail {
+  position: fixed;
+  right: 14px;
+  top: 50%;
+  translate: 0 -50%;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 14px 8px;
+  border-radius: 999px;
+  background: rgba(255, 250, 245, 0.28);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  transition: opacity 0.4s ease;
+}
+.rail-track {
+  position: absolute;
+  left: 50%;
+  top: 20px;
+  bottom: 20px;
+  width: 2px;
+  margin-left: -1px;
+  border-radius: 2px;
+  background: rgba(22, 50, 60, 0.15);
+  overflow: hidden;
+}
+.rail-fill {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(var(--sun), var(--coral));
+  transform-origin: top;
+  transform: scaleY(var(--rail, 0));
+}
+.rail a {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 14px;
+  height: 14px;
+}
+.rail a::before {
+  content: '';
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #fffaf1;
+  box-shadow: 0 0 0 1.5px rgba(22, 50, 60, 0.35);
+  transition: transform 0.3s ease, background 0.3s ease;
+}
+.rail a.active::before {
+  background: var(--coral);
+  box-shadow: 0 0 0 3px rgba(255, 122, 89, 0.3);
+  transform: scale(1.35);
+}
+.rail a span {
+  position: absolute;
+  right: 26px;
+  white-space: nowrap;
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--ink);
+  background: var(--paper-solid);
+  padding: 4px 10px;
+  border-radius: 999px;
+  box-shadow: var(--shadow);
+  opacity: 0;
+  translate: 6px 0;
+  pointer-events: none;
+  transition: opacity 0.2s ease, translate 0.2s ease;
+}
+.rail a:hover span,
+.rail a:focus-visible span {
+  opacity: 1;
+  translate: 0 0;
+}
+@media (max-width: 760px) {
+  .rail {
+    display: none;
   }
 }
 

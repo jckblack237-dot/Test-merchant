@@ -41,21 +41,36 @@
       </nav>
     </header>
 
+    <nav class="rail" id="rail" aria-label="Page sections">
+      <span class="rail-track"><span class="rail-fill" id="railFill"></span></span>
+      <a href="#home" data-rail="0"><span>Welcome</span></a>
+      <a href="#about" data-rail="1"><span>About</span></a>
+      <a href="#rooms" data-rail="2"><span>Rooms</span></a>
+      <a href="#amenities" data-rail="3"><span>Amenities</span></a>
+      <a href="#gallery" data-rail="4"><span>Gallery</span></a>
+      <a href="#book" data-rail="5"><span>Book</span></a>
+      <a href="#contact" data-rail="6"><span>Contact</span></a>
+    </nav>
+
     <main>
       <section id="home" class="hero">
-        <h1 class="hero-word"><span data-text="name">Paradise</span> <span class="sr">Guesthouse</span></h1>
+        <div class="hero-stage">
+          <h1 class="hero-word"><span data-text="name">Paradise</span> <span class="sr">Guesthouse</span></h1>
 
-        <div class="corner corner-bl">
-          <p class="eyebrow light">Island guesthouse</p>
-          <p class="hero-tag" data-text="tagline"></p>
+          <div class="corner corner-bl">
+            <p class="eyebrow light">Island guesthouse</p>
+            <p class="hero-tag" data-text="tagline"></p>
+          </div>
+
+          <div class="corner corner-br">
+            <a class="btn btn-sun" href="#book">Check availability</a>
+            <a class="btn btn-ghost" href="#rooms">See the rooms</a>
+          </div>
+
+          <p class="hero-hint" id="dragHint"><span class="drag-dot"></span>Drag to turn the island</p>
+
+          <a class="fly-cue" href="#about"><span class="fly-line"></span>Scroll to fly in</a>
         </div>
-
-        <div class="corner corner-br">
-          <a class="btn btn-sun" href="#book">Check availability</a>
-          <a class="btn btn-ghost" href="#rooms">See the rooms</a>
-        </div>
-
-        <p class="hero-hint" id="dragHint"><span class="drag-dot"></span>Drag to turn the island · Scroll to explore</p>
       </section>
 
       <section id="about" class="col-section right">

@@ -12,6 +12,18 @@ guesthouse bungalow on its own sand islet, sitting on mirror-calm water.
   visitor scrolls, the camera orbits the bungalow and slides it into the empty
   half of the screen, so it never sits under text. The light moves from soft
   morning to sunset on the way down.
+- **Scrolling in 3D:**
+  - The hero is pinned for the first stretch of scrolling. That scroll flies
+    the camera toward the bungalow while the wordmark parts and streams past
+    the lens.
+  - Content cards tilt back as they rise into view, sit flat while centred,
+    and tip forward and recede as they leave.
+  - Momentum scrolling (via [Lenis](https://github.com/darkroomengineering/lenis))
+    makes the camera and content glide.
+  - A section rail on the right shows progress and jumps to a section when
+    clicked.
+  - With reduced motion turned on, smooth scrolling and the card tilt are
+    switched off.
 - **Look:** glass bubbles, drifting specks of light, glow and film grain give
   the scene a soft, dreamy finish. Visitors can drag the sky or sea to turn the
   island.

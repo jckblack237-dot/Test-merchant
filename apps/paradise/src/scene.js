@@ -1013,9 +1013,10 @@ export function createWorld(canvas, { reducedMotion = false, wordmark = 'PARADIS
 
   // --- Camera rig ----------------------------------------------------------
   let progress = 0;
+  let heroScrub = 0;
   let width = 1, height = 1;
-  const rig = { ...STOPS[0] };
-  const goal = { ...STOPS[0] };
+  const rig = { ...STOPS[0], fly: 0 };
+  const goal = { ...STOPS[0], fly: 0 };
   const orbit = { yaw: 0, pitch: 0, yawGoal: 0, pitchGoal: 0, lastInput: -1e9 };
   const pointer = { x: 0, y: 0, sx: 0, sy: 0 };
   const DEG = Math.PI / 180;
@@ -1051,12 +1052,15 @@ export function createWorld(canvas, { reducedMotion = false, wordmark = 'PARADIS
 
   // Lay the letters out across the screen, facing the camera, then scatter
   // them as the visitor scrolls away from the hero.
-  function layoutWord() {
+  // fly (0..1) is the pinned-hero scroll: letters part from the middle out and
+  // stream toward — then past — the camera as it pushes in.
+  function layoutWord(baseDist, fly) {
     const fade = 1 - smooth(0.04, 0.45, progress);
     const opacity = fade * wordOpacity;
     word.visible = opacity > 0.01 && letters.length > 0;
     if (!word.visible) return;
-    const D = camera.position.distanceTo(FOCUS);
+    const D = baseDist;
+    const camD = camera.position.distanceTo(FOCUS);
     const visibleW = 2 * D * Math.tan((camera.fov * DEG) / 2) * camera.aspect;
     const total = letters.reduce((s, l) => s + l.adv, 0) * 1.04;
     const S = (visibleW * (portrait() ? 0.94 : 0.9)) / total;
@@ -1064,19 +1068,26 @@ export function createWorld(canvas, { reducedMotion = false, wordmark = 'PARADIS
     word.quaternion.copy(camera.quaternion);
     const spread = 1 - fade;
     let cursor = -total / 2;
+    const mid = (letters.length - 1) / 2;
     letters.forEach((l, i) => {
       const k = (D - l.depth) / D; // keep every letter the same size on screen
       const cx = cursor + (l.adv * 1.04) / 2;
       cursor += l.adv * 1.04;
       const dirn = i < letters.length / 2 ? -1 : 1;
+      // Middle letters go first, the outer ones follow.
+      const delay = (Math.abs(i - mid) / mid) * 0.3;
+      const f = smooth(delay, delay + 0.65, fly);
+      const pass = f * f * (camD + 6); // ease-in toward and beyond the camera
+      const part = 1 + f * 0.9;
       l.mesh.position.set(
-        (cx * S + dirn * spread * S * 1.6) * k,
-        (i % 2 ? 1 : -1) * spread * S * 0.9 * k,
-        l.depth,
+        (cx * S * part + dirn * spread * S * 1.6) * k,
+        ((i % 2 ? 1 : -1) * spread * S * 0.9 + (i % 2 ? 1 : -1) * f * S * 0.35) * k,
+        l.depth + pass,
       );
       l.mesh.scale.setScalar(S * k);
-      l.mesh.rotation.z = (i - (letters.length - 1) / 2) * 0.06 * spread;
-      l.mesh.material.opacity = opacity;
+      l.mesh.rotation.z = (i - mid) * 0.06 * spread + (i - mid) * 0.05 * f;
+      l.mesh.rotation.y = dirn * f * 0.5;
+      l.mesh.material.opacity = opacity * (1 - smooth(0.82, 1, f));
     });
   }
 
@@ -1167,17 +1178,23 @@ export function createWorld(canvas, { reducedMotion = false, wordmark = 'PARADIS
     pointer.sy += (pointer.y - pointer.sy) * k;
 
     stopAt(progress);
+    goal.fly = heroScrub;
     for (const key of ['az', 'el', 'dist', 'side', 'tod']) rig[key] += (goal[key] - rig[key]) * k;
+    rig.fly += (goal.fly - rig.fly) * Math.min(1, k * 1.6);
 
     const drift = reducedMotion ? 0 : Math.sin(elapsed * 0.11) * 5;
-    const az = rig.az + orbit.yaw + pointer.sx * 9 + drift;
-    const el = clamp(rig.el + orbit.pitch - pointer.sy * 4, 3, 75);
     const aspect = width / height;
     const tall = aspect < 1 ? lerp(progress < 0.5 ? 1.2 : 1.55, 1, clamp((aspect - 0.45) / 0.55, 0, 1)) : 1;
-    const dist = rig.dist * tall;
+    // Pinned-hero fly-in: swing round and push toward the porch while the
+    // letters stream past. It hands over to the section stops as they begin.
+    const fly = rig.fly * (1 - smooth(0, 1, progress));
+    const push = smooth(0, 1, fly);
+    const az = rig.az + orbit.yaw + pointer.sx * 9 + drift + push * 38;
+    const el = clamp(lerp(rig.el, 5, push) + orbit.pitch - pointer.sy * 4, 3, 75);
+    const dist = rig.dist * tall * lerp(1, 0.5, push);
     placeCamera(az, el, dist);
     frameObject(rig.side, 1 - smooth(0, 0.8, progress));
-    layoutWord();
+    layoutWord(STOPS[0].dist * tall, rig.fly);
 
     if (Math.abs(rig.tod - todShown) > 0.001) {
       applyTimeOfDay(rig.tod);
@@ -1227,6 +1244,9 @@ export function createWorld(canvas, { reducedMotion = false, wordmark = 'PARADIS
     renderOnce: frame,
     setProgress(f) {
       progress = clamp(f, 0, STOPS.length - 1);
+    },
+    setHeroScrub(v) {
+      heroScrub = clamp(v, 0, 1);
     },
     setPointer(x, y) {
       pointer.x = x;
