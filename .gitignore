@@ -20,3 +20,6 @@ apps/*/src/**/*.js
 apps/*/src/**/*.jsx
 apps/*/src/**/*.d.ts
 *.tsbuildinfo
+
+# The Paradise guesthouse site is plain JavaScript (no TypeScript sources).
+!apps/paradise/src/**/*.js
